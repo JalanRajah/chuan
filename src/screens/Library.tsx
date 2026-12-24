@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { postLink } from '../data/links'
 import { names, platformOf, type Bookmark, type Post } from '../data/model'
 import { photo } from '../data/runtime'
-import { Circle, Empty, Filters, Icon, Network, Sheet, type Filter } from '../ui'
+import { Circle, Empty, Icon, Network, Sheet, type Filter } from '../ui'
 
 function label(record: Bookmark, sample?: Post) {
   if (record.title) return record.title
@@ -11,26 +11,21 @@ function label(record: Bookmark, sample?: Post) {
 }
 
 export function Library({
+  filter,
   saved,
   samples,
   add,
   edit,
 }: {
+  filter: Filter
   saved: Bookmark[]
   samples: Map<string, Post>
   add: () => void
   edit: (record: Bookmark) => void
 }) {
-  const [filter, setFilter] = useState<Filter>('all')
   const results = saved.filter((s) => filter === 'all' || platformOf(s.key) === filter)
   return (
     <>
-      <header className="page-title">
-        <h1>收藏</h1>
-        <div className="grow" />
-        <Circle icon="add" label="导入链接" onClick={add} accent />
-      </header>
-      <Filters value={filter} change={setFilter} />
       {!results.length && (
         <Empty
           icon="saved"

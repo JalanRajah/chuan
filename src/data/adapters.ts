@@ -72,6 +72,33 @@ const x: Adapter = {
 }
 export const adapters: Record<Platform, Adapter> = { ig: instagram, x }
 
+// Normalized post links end with a stable X status ID or Instagram shortcode.
+// Keep the first link for bookmarks even if the platform later changes its path.
+export function mergeTimeline(previous: Post[], incoming: Post[], page = 0) {
+  const identity = (post: Post) => post.platform + '/' + post.key.split('/').filter(Boolean).at(-1)
+  const additions = new Map<string, Post>()
+  for (const post of incoming) {
+    const key = identity(post)
+    if (!additions.has(key)) additions.set(key, post)
+  }
+  let retained = previous
+  for (let index = 0; index < previous.length && additions.size; index++) {
+    const key = identity(previous[index])
+    const post = additions.get(key)
+    if (!post) continue
+    additions.delete(key)
+    if (!page && post.video && post.video !== previous[index].video) {
+      // Instagram can return a playable clip after its poster or renew a signed URL.
+      // Keep the original bookmark key and page, and avoid restarting unchanged clips.
+      if (retained === previous) retained = previous.slice()
+      retained[index] = { ...retained[index], video: post.video, media: post.media ?? retained[index].media }
+    }
+  }
+  if (!additions.size) return retained
+  const fresh = [...additions.values()]
+  return page ? [...retained, ...fresh.map((post) => ({ ...post, page }))] : [...fresh, ...retained]
+}
+
 export function parseFeed(platform: Platform, input: unknown, path = '', demo = false): Post[] {
   let root = input
   if (path)

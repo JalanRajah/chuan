@@ -62,6 +62,9 @@ export type GlassTabBarProps<T extends string> = {
   /** Where to start when the bar keeps its own value. Default: the first item. */
   defaultValue?: NoInfer<T>
   onValueChange?: (value: NoInfer<T>) => void
+  /** Activate the selected tab again without changing the selection. */
+  onReselect?: () => void
+  reselectDescription?: string
   'aria-label': string
   /** Which glass: the kit's own `liquid`, the milky `frosted`, or `hybrid`, frosted with a brighter rim whose light follows the pointer (see glass-surface.tsx). Default: the nearest GlassSurfaceProvider's, else `hybrid` (`liquid` where you tint or tune the glass yourself). */
   surface?: GlassSurface
@@ -463,8 +466,13 @@ function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject
   }, [index])
 }
 
-function Bar<T extends string>({ items, value, surface, lens, tint, blur, optics, live = false, 'aria-label': label }: Pick<GlassTabBarProps<T>, 'items' | 'surface' | 'lens' | 'tint' | 'blur' | 'optics' | 'live' | 'aria-label'> & { value: T | null }) {
+function Bar<T extends string>({ items, value, onReselect, reselectDescription, surface, lens, tint, blur, optics, live = false, 'aria-label': label }: Pick<GlassTabBarProps<T>, 'items' | 'onReselect' | 'reselectDescription' | 'surface' | 'lens' | 'tint' | 'blur' | 'optics' | 'live' | 'aria-label'> & { value: T | null }) {
   const host = useRef<HTMLDivElement>(null)
+  // The lens consumes native clicks and synthesizes a click when the selection
+  // changes. Track a tap on the already selected tab separately from a drag.
+  const tap = useRef<{ id: number; x: number; y: number } | null>(null)
+  const withinTap = (e: React.PointerEvent) => tap.current?.id === e.pointerId &&
+    Math.hypot(e.clientX - tap.current.x, e.clientY - tap.current.y) <= 10
   const pill = useRef<HTMLSpanElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const glass = useGlassSurface(surface, tint === undefined && blur === undefined && !optics ? DEFAULT_SURFACE : 'liquid') // (A tint, a frost or optics of yours are those of `liquid`.)
@@ -494,6 +502,25 @@ function Bar<T extends string>({ items, value, surface, lens, tint, blur, optics
           key={item.value}
           value={item.value}
           disabled={item.disabled}
+          aria-description={item.value === value && onReselect ? reselectDescription : undefined}
+          onPointerDownCapture={(e) => {
+            tap.current = onReselect && item.value === value && !item.disabled && e.button === 0 && e.isPrimary
+              ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null
+          }}
+          onPointerMoveCapture={(e) => {
+            if (tap.current && !withinTap(e)) tap.current = null
+          }}
+          onPointerCancelCapture={() => { tap.current = null }}
+          onPointerLeave={() => { tap.current = null }}
+          onPointerUpCapture={(e) => {
+            const activate = item.value === value && withinTap(e)
+            tap.current = null
+            if (activate) onReselect?.()
+          }}
+          onClickCapture={(e) => {
+            // Keyboard and assistive activations have no pointer gesture.
+            if (e.detail === 0 && item.value === value && !item.disabled) onReselect?.()
+          }}
           className={`relative flex min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-px rounded-full px-0.5 pt-px text-[10px] leading-3 font-semibold tracking-[.01em] outline-none focus-visible:ring-2 [[data-glass-pointed]_&]:ring-0 focus-visible:ring-[#3291FF] focus-visible:ring-inset data-disabled:cursor-default data-disabled:opacity-40 ${
             item.value === value ? 'text-[color:var(--tab-bar-accent,#0055b3)] dark:text-[color:var(--tab-bar-accent,#7ac0ff)] [[data-glass-moving]_&]:text-inherit' : ''
           }`}
@@ -512,8 +539,7 @@ function Bar<T extends string>({ items, value, surface, lens, tint, blur, optics
 export function GlassTabBar<T extends string>({ items, value, defaultValue, onValueChange, className = '', style, children, ...bar }: GlassTabBarProps<T>) {
   return (
     <Tabs<T>
-      value={value}
-      defaultValue={defaultValue ?? items[0]?.value}
+      {...(value === undefined ? { defaultValue: defaultValue ?? items[0]?.value } : { value })}
       onValueChange={(next) => {
         if (next !== null) onValueChange?.(next)
       }}

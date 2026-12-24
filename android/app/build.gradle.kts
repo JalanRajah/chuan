@@ -33,6 +33,13 @@ android {
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
+        // Locally installable phone build. No demo data or WebView debugging.
+        create("local") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".local"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
     }
     sourceSets["main"].assets.srcDir(assetDir)
     sourceSets["debug"].assets.srcDir(repo.resolve("fixtures"))

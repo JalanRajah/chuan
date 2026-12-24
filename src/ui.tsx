@@ -1,12 +1,13 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
-import Add01Icon from '@hugeicons/core-free-icons/Add01Icon'
+import ArrowLeft01Icon from '@hugeicons/core-free-icons/ArrowLeft01Icon'
 import ArrowRight01Icon from '@hugeicons/core-free-icons/ArrowRight01Icon'
 import ArrowUpRight01Icon from '@hugeicons/core-free-icons/ArrowUpRight01Icon'
 import Bookmark02Icon from '@hugeicons/core-free-icons/Bookmark02Icon'
 import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon'
 import Delete02Icon from '@hugeicons/core-free-icons/Delete02Icon'
 import Edit02Icon from '@hugeicons/core-free-icons/Edit02Icon'
+import EllipsisIcon from '@hugeicons/core-free-icons/EllipsisIcon'
 import Home03Icon from '@hugeicons/core-free-icons/Home03Icon'
 import Image01Icon from '@hugeicons/core-free-icons/Image01Icon'
 import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleIcon'
@@ -17,10 +18,21 @@ import Shield01Icon from '@hugeicons/core-free-icons/Shield01Icon'
 import SlidersHorizontalIcon from '@hugeicons/core-free-icons/SlidersHorizontalIcon'
 import SourceCodeIcon from '@hugeicons/core-free-icons/SourceCodeIcon'
 import UserIcon from '@hugeicons/core-free-icons/UserIcon'
-import { names, platforms, type Platform } from './data/model'
+import PlayIcon from '@hugeicons/core-free-icons/PlayIcon'
+import VolumeMute02Icon from '@hugeicons/core-free-icons/VolumeMute02Icon'
+import VolumeHighIcon from '@hugeicons/core-free-icons/VolumeHighIcon'
+import MaximizeScreenIcon from '@hugeicons/core-free-icons/MaximizeScreenIcon'
+import MinimizeScreenIcon from '@hugeicons/core-free-icons/MinimizeScreenIcon'
+import type { Platform } from './data/model'
 
 const icons = {
-  add: Add01Icon,
+  play: PlayIcon,
+  mute: VolumeMute02Icon,
+  sound: VolumeHighIcon,
+  expand: MaximizeScreenIcon,
+  shrink: MinimizeScreenIcon,
+  back: ArrowLeft01Icon,
+  more: EllipsisIcon,
   next: ArrowRight01Icon,
   open: ArrowUpRight01Icon,
   saved: Bookmark02Icon,
@@ -95,14 +107,12 @@ export function Circle({
   label,
   onClick,
   selected,
-  accent = false,
   disabled = false,
 }: {
   icon: SymbolName
   label: string
   onClick: () => void
   selected?: boolean
-  accent?: boolean
   disabled?: boolean
 }) {
   return (
@@ -111,39 +121,15 @@ export function Circle({
       aria-label={label}
       aria-pressed={selected}
       disabled={disabled}
-      className={'circle' + (accent ? ' accent' : '')}
+      className="circle"
       onClick={onClick}
     >
-      <Icon name={icon} size={icon === 'add' ? 25 : 22} filled={selected} />
+      <Icon name={icon} filled={selected} />
     </button>
   )
 }
 
 export type Filter = 'all' | Platform
-export function Filters({
-  value,
-  change,
-  children,
-}: {
-  value: Filter
-  change: (value: Filter) => void
-  children?: ReactNode
-}) {
-  return (
-    <div className="filters" role="group" aria-label="平台筛选">
-      <button className="filter" aria-pressed={value === 'all'} onClick={() => change('all')}>
-        全部
-      </button>
-      {platforms.map((id) => (
-        <button className="filter" key={id} aria-pressed={value === id} onClick={() => change(id)}>
-          <Network platform={id} />
-          <span className={id === 'x' ? 'sr-only' : undefined}>{names[id]}</span>
-        </button>
-      ))}
-      {children}
-    </div>
-  )
-}
 
 export function Empty({
   icon,

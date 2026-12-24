@@ -1,12 +1,43 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { parseFeed } from '../src/data/adapters.ts'
+import { parseFeed, mergeTimeline } from '../src/data/adapters.ts'
 import { postLink, checkSource } from '../src/data/links.ts'
 import { platformOf } from '../src/data/model.ts'
 const read = (name) => JSON.parse(readFileSync(new URL('../fixtures/' + name + '.json', import.meta.url)))
 const ig = read('instagram')
 const x = read('x')
+
+test('Timeline pages retain earlier content and deduplicate by platform and stable post ID', () => {
+  const row = (platform, key) => ({ platform, key, text: 'test' })
+  const one = row('x', 'https://x.com/river/status/9007199254740993')
+  const duplicate = row('x', 'https://x.com/renamed/status/9007199254740993')
+  const two = row('x', 'https://x.com/river/status/9007199254740994')
+  const photo = row('ig', 'https://www.instagram.com/p/9007199254740993/')
+  const reel = row('ig', 'https://www.instagram.com/reel/9007199254740993/')
+  const first = [one, photo]
+  const merged = mergeTimeline(first, [duplicate, two, two, reel], 1)
+  assert.deepEqual(merged, [one, photo, { ...two, page: 1 }])
+  assert.equal(merged[0], one)
+  assert.equal(mergeTimeline(merged, [two, duplicate], 2), merged)
+  const newer = row('x', 'https://x.com/river/status/9007199254740995')
+  assert.deepEqual(mergeTimeline(merged, [newer, duplicate]), [newer, ...merged])
+})
+
+test('Refresh fills or renews a video without changing its bookmark, page or neighbours', () => {
+  const original = { platform: 'ig', key: 'https://www.instagram.com/p/clip/', media: 'poster', page: 2 }
+  const other = { platform: 'ig', key: 'https://www.instagram.com/p/photo/' }
+  const reel = { platform: 'ig', key: 'https://www.instagram.com/reel/clip/', video: 'first' }
+  const filled = mergeTimeline([other, original], [reel])
+  assert.deepEqual(filled, [other, { ...original, video: 'first' }])
+  assert.equal(filled[0], other)
+  assert.equal(mergeTimeline(filled, [reel]), filled)
+  assert.equal(mergeTimeline(filled, [original]), filled)
+  const renewed = { ...reel, video: 'second' }
+  assert.equal(mergeTimeline(filled, [renewed], 3), filled)
+  assert.deepEqual(mergeTimeline(filled, [renewed]), [other, { ...original, video: 'second' }])
+  assert.equal(original.video, undefined)
+})
 
 test('Instagram maps nested captions and seconds, with stable sample ids', () => {
   const items = parseFeed('ig', ig, '', true)

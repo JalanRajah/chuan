@@ -16,6 +16,8 @@
 // COPY THIS FILE VERBATIM. Do not rewrite or "simplify" the shader: the look comes
 // from the exact constants below. MIT — https://github.com/bilalgursen/liquid-glass
 
+import { glassBudget, springSeconds } from './render-budget'
+
 export type Rgb = [number, number, number]
 export type Rgba = [number, number, number, number]
 
@@ -2581,6 +2583,11 @@ function createEngine(): GlassEngine | null {
   const shown = new WeakMap<GlassView, { sent: number[]; box: string }>()
 
   const views = new Set<GlassView>()
+  // Chuan: adjust the backing texture only on sustained slow frames. DOM text,
+  // layout, glass material and the final resting render keep their original quality.
+  const budget = glassBudget()
+  let densityLimit = 2
+  let restoreDensity = 0
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   let dead = false
 
@@ -3153,7 +3160,7 @@ function createEngine(): GlassEngine | null {
       st.width = `${m.width}px`
       st.height = `${m.height}px`
     }
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const dpr = Math.min(window.devicePixelRatio || 1, densityLimit)
     const devW = Math.max(2, Math.round(m.width * dpr))
     const devH = Math.max(2, Math.round(m.height * dpr))
     if (v.canvas.width !== devW || v.canvas.height !== devH) {
@@ -3624,9 +3631,21 @@ function createEngine(): GlassEngine | null {
   const frame = (now: number) => {
     raf = 0
     if (dead) return
-    const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60
+    const dt = last ? springSeconds(now - last) : 1 / 60
     last = now
     const still = reduced.matches
+    if (!still && (window.devicePixelRatio || 1) > 1.25) {
+      densityLimit = budget.sample(now)
+      if (densityLimit < 2) {
+        clearTimeout(restoreDensity)
+        restoreDensity = window.setTimeout(() => {
+          budget.reset()
+          densityLimit = 2
+          for (const v of views) if (v.visible) v.repaint = true
+          wake()
+        }, 140)
+      }
+    }
     const target = pointer.active && !still ? 1 : 0
     const before = pointer.mix
     pointer.mix += (target - pointer.mix) * Math.min(1, dt * 6)
@@ -4018,6 +4037,7 @@ function createEngine(): GlassEngine | null {
   // A radial bend scales with the viewport.
   window.addEventListener('resize', invalidateAll, { passive: true })
   glCanvas.addEventListener('webglcontextlost', () => {
+    clearTimeout(restoreDensity)
     dead = true
     for (const v of views) {
       v.lost()

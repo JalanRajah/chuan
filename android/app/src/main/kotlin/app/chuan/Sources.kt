@@ -22,7 +22,7 @@ data class Source(val url: String, val path: String) {
     }
 }
 
-class FeedError(message: String) : Exception(message)
+class FeedError(message: String, val prompt: String? = null) : Exception(message)
 
 // One manual, read-only JSON endpoint per platform. Never share WebView session data.
 object Sources {

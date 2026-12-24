@@ -14,6 +14,8 @@
 //
 // COPY THIS FILE VERBATIM. MIT — https://github.com/bilalgursen/liquid-glass
 
+import { rowsInGlass } from './render-budget'
+
 type Box = { x: number; y: number; w: number; h: number }
 type Drawable = HTMLImageElement | HTMLCanvasElement | HTMLVideoElement
 /** A box's corners: one length when the four are alike, else each corner's two radii, clockwise from the top left. */
@@ -827,7 +829,11 @@ export function drawDom(ctx: CanvasRenderingContext2D, root: Element, options: D
       // none of it is painted (of a closed <details>, only its summary shows).
       if (style.contentVisibility === 'hidden') return
       const summary = element instanceof HTMLDetailsElement && !element.open ? element.querySelector(':scope > summary') : undefined
-      for (const node of element.childNodes) {
+      // Chuan: bound the feed walk to the rows under the lens, even after many pages.
+      const nodes = region && element.hasAttribute('data-glass-stack') && element.childElementCount > 12
+        ? rowsInGlass(element.children, region)
+        : element.childNodes
+      for (const node of nodes) {
         if (summary !== undefined && node !== summary) continue
         if (!(node instanceof Element)) {
           children.push({ node, childStyle: null, layer: 1, z: 0 })

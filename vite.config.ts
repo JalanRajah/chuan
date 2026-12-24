@@ -7,8 +7,8 @@ export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss()],
   build: {
     // Only the portable web preview inlines the demo images. Android debug uses assets.
-    chunkSizeWarningLimit: mode === 'android' ? 500 : 1300,
-    rolldownOptions: { output: { codeSplitting: false } },
+    chunkSizeWarningLimit: mode === 'android' ? 650 : 1300,
+    rolldownOptions: { output: { codeSplitting: mode === 'android' ? undefined : false } },
     license: { fileName: 'dependencies.md' },
   },
 }))

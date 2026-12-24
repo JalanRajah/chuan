@@ -8,6 +8,7 @@ import android.graphics.Color
 import androidx.core.net.toUri
 import androidx.core.content.edit
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
 import android.widget.FrameLayout
@@ -27,7 +28,8 @@ import kotlin.coroutines.resumeWithException
 
 private const val ORIGIN = "https://appassets.androidplatform.net"
 private const val ENTRY = "$ORIGIN/assets/www/index.html"
-private const val CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+private const val CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+private const val VIDEO = "/following-video/"
 private val platforms = listOf("ig", "x")
 
 class MainActivity : ComponentActivity() {
@@ -35,7 +37,10 @@ class MainActivity : ComponentActivity() {
     private val records by lazy { Library.get(this).records() }
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     private val tested = mutableMapOf<String, Source>()
+    private val media = FollowingMedia()
+    private lateinit var sessions: SessionBrowser
     private var pendingShare = ""
+    private var exitPlayer: (() -> Unit)? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,7 +58,6 @@ class MainActivity : ComponentActivity() {
         }
         val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         val view = WebView(this)
         web = view
         view.setBackgroundColor(if (dark) Color.rgb(17, 19, 24) else Color.WHITE)
@@ -78,15 +82,50 @@ class MainActivity : ComponentActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
+            // Only the trusted local shell may autoplay. Platform WebViews
+            // still require a user gesture and never receive the app bridge.
+            mediaPlaybackRequiresUserGesture = false
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
-        CookieManager.getInstance().setAcceptCookie(false)
+        view.webChromeClient = object : WebChromeClient() {
+            private var player: View? = null
+            override fun onShowCustomView(custom: View, callback: CustomViewCallback) {
+                if (player != null) {
+                    callback.onCustomViewHidden()
+                    return
+                }
+                player = custom
+                exitPlayer = { callback.onCustomViewHidden() }
+                custom.setBackgroundColor(Color.BLACK)
+                container.addView(custom, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                ))
+                WindowCompat.getInsetsController(window, view).hide(WindowInsetsCompat.Type.systemBars())
+            }
+
+            override fun onHideCustomView() {
+                player?.let { container.removeView(it) }
+                player = null
+                exitPlayer = null
+                WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        sessions = SessionBrowser(this, container, prefs, media)
+        sessions.collectRetired()
         val assets = WebViewAssetLoader.Builder()
+            .addPathHandler("/following-media/", media::load)
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
         view.webViewClient = object : WebViewClientCompat() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
-                val response = if (request.method == "GET") assets.shouldInterceptRequest(request.url) else null
+                val uri = request.url
+                val response = when {
+                    request.method != "GET" -> null
+                    !request.isForMainFrame && uri.toString().startsWith(ORIGIN + VIDEO) ->
+                        media.videos.load(uri.encodedPath.orEmpty().removePrefix(VIDEO),
+                            request.requestHeaders.entries.firstOrNull { it.key.equals("Range", true) }?.value)
+                    else -> assets.shouldInterceptRequest(uri)
+                }
                 if (response == null) return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
                 if (request.url.toString() == ENTRY) {
                     response.responseHeaders = mapOf("Content-Security-Policy" to CSP)
@@ -96,6 +135,8 @@ class MainActivity : ComponentActivity() {
         }
         installBridge(view)
         onBackPressedDispatcher.addCallback(this) {
+            exitPlayer?.let { it(); return@addCallback }
+            if (sessions.onBack()) return@addCallback
             view.evaluateJavascript("window.chuanBack?.()") { handled ->
                 if (handled != "true") finish()
             }
@@ -119,6 +160,7 @@ class MainActivity : ComponentActivity() {
                         throw e
                     } catch (e: FeedError) {
                         result.put("error", e.message)
+                        e.prompt?.let { result.put("prompt", it) }
                     } catch (_: Exception) {
                         result.put("error", "操作失败，请检查输入和设备状态")
                     }
@@ -134,10 +176,15 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun snapshot(): JSONObject {
         val sources = JSONObject()
+        val accounts = JSONObject()
+        for (network in Network.entries) if (sessions.connected(network)) accounts.put(network.id, true)
         for (key in platforms) savedSource(key)?.let { sources.put(key, it.json()) }
         val result = JSONObject().put("saved", JSONArray(records.all().map { it.json() }))
-            .put("sources", sources).put("demo", BuildConfig.DEBUG && prefs.getBoolean("demo", true))
+            .put("sources", sources).put("sessions", accounts)
+            .put("debugDevice", android.os.Build.TYPE != "user")
+            .put("demo", BuildConfig.DEBUG && prefs.getBoolean("demo", true))
             .put("textOnly", prefs.getBoolean("textOnly", false))
+            .put("xForYou", prefs.getBoolean("xForYou", true))
         if (BuildConfig.DEBUG) {
             val samples = withContext(Dispatchers.IO) {
                 fun sample(file: String) = assets.open(file).bufferedReader().use { JSONObject(it.readText()) }
@@ -160,6 +207,19 @@ class MainActivity : ComponentActivity() {
                 files.joinToString("\n\n") { file -> assets.open(file).bufferedReader().use { it.readText() } }
             }
             "takeShare" -> pendingShare.also { pendingShare = "" }
+            "login", "review", "logout", "timeline" -> {
+                val network = Network.entries.single { it.id == platform }
+                when (op) {
+                    "login", "review" -> sessions.openPage(network, review = op == "review",
+                        prompt = request.optString("prompt"))
+                    "logout" -> sessions.logout(network)
+                    else -> {
+                        if (BuildConfig.DEBUG && prefs.getBoolean("demo", true)) throw FeedError("示例模式已暂停读取")
+                        sessions.timeline(network, request.getBoolean("forYou"),
+                            request.optString("after"), request.optString("retain"))
+                    }
+                }
+            }
             "test" -> {
                 val source = Source.from(request.getJSONObject("source"))
                 tested.remove(platform)
@@ -193,8 +253,9 @@ class MainActivity : ComponentActivity() {
             "clearBookmarks" -> { records.clear(); true }
             "prefs" -> {
                 val key = request.getString("key")
-                require(key == "textOnly" || (BuildConfig.DEBUG && key == "demo"))
+                require(key == "textOnly" || key == "xForYou" || (BuildConfig.DEBUG && key == "demo"))
                 prefs.edit { putBoolean(key, request.getBoolean("enabled")) }
+                if (key == "demo" && request.getBoolean("enabled")) sessions.stopReading(discardPages = true)
                 true
             }
             "open" -> {
@@ -225,10 +286,30 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        exitPlayer?.invoke()
         acceptShare(intent)
     }
 
+    override fun onPause() {
+        web?.evaluateJavascript("window.dispatchEvent(new Event('chuan-pause'))", null)
+        web?.onPause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        web?.onResume()
+        web?.evaluateJavascript("window.dispatchEvent(new Event('chuan-resume'))", null)
+    }
+
+    override fun onStop() {
+        if (::sessions.isInitialized) sessions.stopReading()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        exitPlayer?.invoke()
+        if (::sessions.isInitialized) sessions.stopReading(discardPages = true)
         web?.let {
             (it.parent as? ViewGroup)?.removeView(it)
             it.destroy()

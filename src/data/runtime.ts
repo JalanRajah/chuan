@@ -7,17 +7,24 @@ declare global {
     chuanBack?: () => boolean
   }
 }
-const android = import.meta.env.MODE === 'android'
+export const android = import.meta.env.MODE === 'android'
+export class PlatformPrompt extends Error {
+  readonly page: string
+  constructor(message: string, page: string) {
+    super(message)
+    this.page = page
+  }
+}
 let preview: typeof import('./preview') | undefined
 let sequence = 0
 const inflight = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
 if (android && window.ChuanNative) {
   window.ChuanNative.onmessage = (event) => {
-    const { id, value, error } = JSON.parse(event.data)
+    const { id, value, error, prompt } = JSON.parse(event.data)
     const pending = inflight.get(id)
     if (!pending) return
     inflight.delete(id)
-    if (error) pending.reject(new Error(error))
+    if (error) pending.reject(prompt ? new PlatformPrompt(error, prompt) : new Error(error))
     else pending.resolve(value)
   }
 }
@@ -32,6 +39,10 @@ type Operation =
   | 'clearBookmarks'
   | 'test'
   | 'load'
+  | 'login'
+  | 'review'
+  | 'logout'
+  | 'timeline'
   | 'connect'
   | 'forget'
   | 'open'
@@ -40,10 +51,13 @@ function call<T>(op: Operation, params = {}) {
     const bridge = window.ChuanNative
     if (!bridge) throw new Error('请更新 Android System WebView 后重试')
     const id = ++sequence
-    const timer = setTimeout(() => {
-      inflight.delete(id)
-      reject(new Error('本机操作超时，请重试'))
-    }, 90000)
+    const timer = setTimeout(
+      () => {
+        inflight.delete(id)
+        reject(new Error('本机操作超时，请重试'))
+      },
+      op === 'login' || op === 'review' ? 11 * 60_000 : 90_000,
+    )
     inflight.set(id, {
       resolve(value) {
         clearTimeout(timer)
@@ -74,13 +88,44 @@ export function photo(name: string) {
 }
 export async function saveLibrary(
   data: Library,
-  op: Exclude<Operation, 'notices' | 'init' | 'takeShare' | 'test' | 'load' | 'open'>,
+  op: 'put' | 'remove' | 'clearBookmarks' | 'prefs' | 'connect' | 'forget',
   params = {},
 ) {
   if (android) await call(op, params)
   else preview!.persist(data)
 }
 export const takeShare = async () => (android ? call<string>('takeShare') : '')
+export function changeSession(platform: Platform, login: boolean) {
+  if (!android) throw new Error('请在 Android 版 Chuan 中登录')
+  return call<boolean>(login ? 'login' : 'logout', { platform })
+}
+export const reviewSession = (platform: Platform, prompt?: string) =>
+  call<boolean>('review', { platform, prompt })
+function localImage(key?: string) {
+  return key && /^[a-f0-9-]{36}$/.test(key) ? '/following-media/' + key : undefined
+}
+export async function readTimeline(
+  platform: Platform,
+  forYou: boolean,
+  page: { after?: string; retain?: string },
+) {
+  type Row = { url: string; media?: string; video?: string; user?: { avatar?: string } }
+  const { posts: rows, cursor } = await call<{ posts: Row[]; cursor: string }>('timeline', {
+    platform,
+    forYou,
+    ...page,
+  })
+  const images = new Map(rows.map((row) => [row.url, row]))
+  const posts = parseFeed(platform, rows).map((post) => {
+    const row = images.get(post.key)
+    post.avatar = localImage(row?.user?.avatar)
+    post.media = localImage(row?.media)
+    if (row?.video && /^[a-f0-9-]{36}\/index\.(m3u8|mp4)$/.test(row.video))
+      post.video = '/following-video/' + row.video
+    return post
+  })
+  return { posts, cursor }
+}
 export async function openLink(key: string) {
   if (android) await call('open', { key })
   else window.open(key, '_blank', 'noopener,noreferrer')
