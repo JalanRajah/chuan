@@ -1,0 +1,13 @@
+<resources>
+    <style name="ChuanBase" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:colorAccent">#265EFA</item>
+        <item name="android:windowBackground">@android:color/white</item>
+    </style>
+    <style name="AppTheme" parent="ChuanBase" />
+    <string name="upgrade_webview">请先更新 Android System WebView 或 Chrome 至 111 以上，再打开 Chuan。</string>
+</resources>

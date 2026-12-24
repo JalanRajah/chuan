@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.vite/
+playwright-report/
+test-results/
+*.local
+.DS_Store
+.gradle/
+.kotlin/
+**/build/
+local.properties
+*.jks
+*.keystore
+.idea/
+*.iml

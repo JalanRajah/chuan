@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "pk": "101",
+      "code": "DemoLake01",
+      "user": { "username": "wild.note", "full_name": "山野来信" },
+      "caption": { "text": "清晨六点的梦莲湖，第一缕阳光刚好落在山尖。等风停了几分钟，拍到了这一刻。\n#加拿大  #山野摄影" },
+      "taken_at": 1755302400,
+      "_sample": { "avatar": "alps", "image": "moraine" }
+    },
+    {
+      "pk": "102",
+      "code": "DemoCity02",
+      "user": { "username": "sora.walks", "full_name": "空山日记" },
+      "caption": { "text": "沿着二年坂往上走，刚好遇到京都亮灯的时刻。\n#京都散步  #街头摄影" },
+      "taken_at": 1755295200,
+      "_sample": { "avatar": "woods", "image": "kyoto" }
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+<resources>
+    <style name="AppTheme" parent="ChuanBase">
+        <item name="android:isLightTheme">@bool/day</item>
+    </style>
+</resources>
