@@ -7,7 +7,7 @@ declare global {
     chuanBack?: () => boolean
   }
 }
-export const android = import.meta.env.MODE === 'android'
+export const android = import.meta.env.MODE === 'android' || import.meta.env.MODE === 'browser-apk'
 export class PlatformPrompt extends Error {
   readonly page: string
   constructor(message: string, page: string) {
@@ -46,6 +46,7 @@ type Operation =
   | 'connect'
   | 'forget'
   | 'open'
+  | 'browser'
 function call<T>(op: Operation, params = {}) {
   return new Promise<T>((resolve, reject) => {
     const bridge = window.ChuanNative
@@ -72,15 +73,24 @@ function call<T>(op: Operation, params = {}) {
   })
 }
 
+const browserPreview = import.meta.env.MODE === 'browser'
+const previewKey = 'chuan.browser.v1'
 let ready: Promise<Snapshot> | undefined
 export function init(): Promise<Snapshot> {
-  return (ready ??=
-    import.meta.env.MODE === 'android'
-      ? call<Snapshot>('init')
-      : import('./preview').then((module) => {
-          preview = module
-          return module.init()
-        }))
+  if (browserPreview) {
+    return (ready ??= Promise.resolve().then(() => ({
+      saved: JSON.parse(localStorage.getItem(previewKey) ?? '[]'),
+      demo: false,
+      textOnly: false,
+      sources: {},
+    })))
+  }
+  return (ready ??= android
+    ? call<Snapshot>('init')
+    : import('./preview').then((module) => {
+        preview = module
+        return module.init()
+      }))
 }
 export function photo(name: string) {
   if (!/^[a-z]+$/.test(name)) return
@@ -92,6 +102,7 @@ export async function saveLibrary(
   params = {},
 ) {
   if (android) await call(op, params)
+  else if (browserPreview) localStorage.setItem(previewKey, JSON.stringify(data.saved))
   else preview!.persist(data)
 }
 export const takeShare = async () => (android ? call<string>('takeShare') : '')
@@ -155,3 +166,8 @@ export async function readNotices() {
   )
   return files.join('\n\n')
 }
+
+type BrowserCommand =
+  | { action: 'show'; platform: Platform; top: number; bottom: number; overlay: boolean; post?: string }
+  | { action: 'home' | 'reload' | 'back' | 'forward' | 'reset'; platform: Platform }
+export const browserCommand = (params: BrowserCommand) => call<boolean>('browser', params)

@@ -2,7 +2,6 @@ package app.chuan
 
 import android.webkit.WebResourceResponse
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,40 +22,35 @@ internal fun retryAfter(header: String?, now: Long): Long {
     return date?.takeIf { it > now } ?: now + 15 * 60_000
 }
 
-internal enum class Network(val id: String, val domain: String, val login: String, val home: String) {
-    INSTAGRAM("ig", "instagram.com", "https://www.instagram.com/accounts/login/", "https://www.instagram.com/?variant=following"),
-    X("x", "x.com", "https://x.com/i/flow/login", "https://x.com/home");
-
-    internal fun secure(raw: String): HttpUrl? {
-        if (raw.length > 4096 || raw.any { it <= ' ' || it == '\\' } ||
-            raw.substringAfter("://").substringBefore('/').contains('@')) return null
-        return raw.toHttpUrlOrNull()?.takeIf {
-            it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty()
-        }
-    }
-
-    fun site(raw: String) = secure(raw)?.takeIf { it.host == domain || it.host == "www.$domain" }
-
-    fun image(raw: String) = secure(raw)?.takeIf {
-        when (this) {
-            INSTAGRAM -> it.host.endsWith(".cdninstagram.com") || it.host.endsWith(".fbcdn.net")
-            X -> it.host == "pbs.twimg.com" && it.pathSegments.firstOrNull() in
-                setOf("media", "amplify_video_thumb", "ext_tw_video_thumb", "tweet_video_thumb")
-        }
-    }
-
-    fun avatar(raw: String) = when (this) {
-        INSTAGRAM -> image(raw)
-        X -> secure(raw)?.takeIf {
-            it.host == "pbs.twimg.com" && it.encodedPath.matches(Regex("/profile_images/[0-9]+/[A-Za-z0-9_.-]+"))
-        }
-    }
-
-    fun post(url: String) = isPostUrl(url) && site(url) != null
-
-    // X handles and Instagram permalink prefixes can change for the same post.
-    fun postId(url: String) = url.trimEnd('/').substringAfterLast('/')
+internal val Network.login: String get() = when (this) {
+    Network.INSTAGRAM -> "https://www.instagram.com/accounts/login/"
+    Network.X -> "https://x.com/i/flow/login"
 }
+
+internal val Network.home: String get() = when (this) {
+    Network.INSTAGRAM -> "https://www.instagram.com/?variant=following"
+    Network.X -> "https://x.com/home"
+}
+
+internal fun Network.image(raw: String) = secure(raw)?.takeIf {
+    when (this) {
+        Network.INSTAGRAM -> it.host.endsWith(".cdninstagram.com") || it.host.endsWith(".fbcdn.net")
+        Network.X -> it.host == "pbs.twimg.com" && it.pathSegments.firstOrNull() in
+            setOf("media", "amplify_video_thumb", "ext_tw_video_thumb", "tweet_video_thumb")
+    }
+}
+
+internal fun Network.avatar(raw: String) = when (this) {
+    Network.INSTAGRAM -> image(raw)
+    Network.X -> secure(raw)?.takeIf {
+        it.host == "pbs.twimg.com" && it.encodedPath.matches(Regex("/profile_images/[0-9]+/[A-Za-z0-9_.-]+"))
+    }
+}
+
+internal fun Network.post(url: String) = isPostUrl(url) && site(url) != null
+
+// X handles and Instagram permalink prefixes can change for the same post.
+internal fun Network.postId(url: String) = url.trimEnd('/').substringAfterLast('/')
 
 // The app shell gets temporary local media identifiers, never arbitrary remote URLs.
 // The client has no cookie jar, does not follow redirects and never uses WebView credentials.

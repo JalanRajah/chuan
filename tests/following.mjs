@@ -6,7 +6,7 @@ import { build } from 'vite'
 import { testVideo } from './video.mjs'
 import { menuAction, platform } from './navigation.mjs'
 
-const source = await readFile('android/app/src/main/assets/following.js', 'utf8')
+const source = await readFile('android/app/src/reader/assets/following.js', 'utf8')
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH,
   args: ['--disable-webgl'],
