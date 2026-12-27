@@ -3,7 +3,12 @@ package app.chuan
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -31,6 +36,7 @@ class BrowserScreenTest {
     private var resets = 0
     private var pageTaps = 0
     private lateinit var browser: BrowserController
+    private lateinit var inputMode: InputModeManager
 
     @Before fun render() {
         val session = object : WebSession {
@@ -48,6 +54,7 @@ class BrowserScreenTest {
         browser = BrowserController(session, store, ui.activity.lifecycleScope, {})
         ui.runOnUiThread { browser.start() }
         ui.setContent {
+            inputMode = LocalInputModeManager.current
             BrowserScreen(browser) { size ->
                 AndroidView(
                     factory = { View(it).apply { setOnClickListener { pageTaps++ } } },
@@ -109,12 +116,16 @@ class BrowserScreenTest {
         }
     }
 
+    @OptIn(ExperimentalTestApi::class)
     @Test fun switchingViaKeyboardUpdatesSelection() {
+        ui.runOnIdle { inputMode.requestInputMode(InputMode.Keyboard) }
         val ig = ui.onNodeWithContentDescription("Instagram")
-        ig.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
-        ig.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.DirectionRight) }
-        ui.onNodeWithContentDescription("X").assertIsSelected()
-        ig.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.MoveHome) }
+        val x = ui.onNodeWithContentDescription("X")
+        ig.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        ig.performKeyInput { pressKey(Key.DirectionRight) }
+        x.assertIsSelected()
+        x.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        x.performKeyInput { pressKey(Key.MoveHome) }
         ig.assertIsSelected()
         ui.runOnIdle { assertTrue(actions.isEmpty()) }
     }
