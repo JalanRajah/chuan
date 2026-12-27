@@ -1,0 +1,68 @@
+@import "tailwindcss" source(none);
+@import "./viewer.css";
+@source "./lib";
+@source "./main.tsx";
+
+main { --safe: max(0px, env(safe-area-inset-bottom, 0px) - 12px); }
+main:has(.dock.day) { background: white; }
+[role=tabpanel] { position:absolute; inset:0; }
+[role=tabpanel]:focus-visible { outline:0; }
+
+/* Only the lens and the icon move horizontally. The entire bar can move vertically. */
+.dock {
+  --tab-bar-accent: #369bff;
+  --idle: #fff;
+  --selection: rgb(220 232 255 / .155);
+  --rim: rgb(255 255 255 / .35);
+  --height: clamp(44px, 11.65cqw, 50px);
+  position:absolute;
+  left:50%;
+  transform:translateX(-50%);
+  bottom:calc(4.85cqw + var(--safe));
+  z-index:2;
+  isolation:isolate;
+  border-radius:100vw;
+  touch-action:none;
+}
+.dock.day {
+  --tab-bar-accent: #0069ec;
+  --idle: #15171c;
+  --selection: rgb(0 57 122 / .077);
+  --rim: rgb(17 45 71 / .12);
+}
+.dock [role=tablist] {
+  height:var(--height);
+  touch-action:none;
+  color:var(--idle);
+  background:rgb(250 250 255 / .035);
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
+  box-shadow:inset 0 0 0 1px var(--rim),inset 0 1px 2px #ffffff73,
+             0 6px 13px #00000019;
+}
+.dock [role=tablist][data-glass-tone=light] { --idle:#15171c; --tab-bar-accent:#0069ec; --selection:rgb(0 35 98 / .08); }
+.dock [role=tablist][data-glass-tone=dark] { --idle:#fff; --tab-bar-accent:#369bff; --selection:rgb(220 232 255 / .155); }
+.dock [data-glass-highlight] { color:var(--tab-bar-accent); background:var(--selection); }
+.dock [role=tab] { padding:0; gap:0; color:inherit; touch-action:none; }
+.dock [role=tablist]:not([data-glass-moving]) [aria-selected=true] { color:var(--tab-bar-accent); }
+.dock [role=tab] > span:first-child { width:clamp(21px,5.58cqw,24px); height:clamp(21px,5.58cqw,24px); }
+/* The lens separately photographs the text of clipped descendants. The tab's
+   aria-label supplies the name without ever painting a duplicate in the lens. */
+.dock [role=tab] > span:last-child { display:none; }
+/* The moving lens samples the inline SVG in the selected color, separately from
+   the normal app tile. Keep its full layout box even while a tile is visible. */
+.platform-icon { position:relative; display:grid; place-items:center; pointer-events:none; }
+.platform-icon > * { grid-area:1 / 1; }
+.platform-icon img { width:87%; height:87%; max-width:none; }
+.platform-icon svg { width:100%; height:100%; }
+.dock [aria-selected=true] .platform-icon img { opacity:0; }
+.dock [aria-selected=false] .platform-icon svg { opacity:0; }
+.dock [data-glass-moving] .platform-icon img { opacity:1; }
+.dock [data-glass-moving] .platform-icon svg { opacity:0; }
+.dock:not(.day) [role=tab] svg { filter:drop-shadow(0 .6px 1px #0004); }
+.dock [role=tablist]:not([data-glass-ready]) [data-glass-highlight] {
+  box-shadow:inset 0 .7px 1px #ffffff42;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dock [role=tablist]:not([data-glass-ready]) [data-glass-highlight] { transition:inset-inline-start .24s cubic-bezier(.18,.87,.35,1.08); }
+}

@@ -4,6 +4,10 @@ Android 上的 Instagram 和 X 专用浏览器。应用打开后直接加载底�
 
 项目使用 Kotlin Multiplatform 和 Compose Multiplatform，目前只配置 Android 目标。所有应用界面和业务逻辑都使用 Kotlin。两个网站各自由系统 Android WebView 加载，登录、点赞、评论和视频播放由网页处理。
 
+## 离线体验新版底栏
+
+在 [preview](preview/) 中可查看透明玻璃底栏的截图和源码。也可以[下载单文件预览](https://github.com/JalanRajah/chuan/raw/refs/heads/main/preview/Chuan-Brand.html)，用浏览器打开，体验点按、横滑切换和上下拖动。预览使用本地模拟内容，独立于 Android 应用。
+
 ## 在电脑上构建
 
 准备 Android Studio、JDK 17、Android SDK Platform 35、Build Tools 35.0.0 和 Platform Tools。设置 `JAVA_HOME`、`ANDROID_HOME`，也可以在 `android/local.properties` 设置 `sdk.dir`。Android Studio 打开仓库的 `android/` 目录，等待 Gradle 同步，选择 `app` 运行。共享模块在相邻的 `shared/` 目录，请保留整个仓库。首次构建需要连接 Google Maven 和 Maven Central。
