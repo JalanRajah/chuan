@@ -1,0 +1,100 @@
+package app.chuan
+
+import android.content.res.AssetManager
+import android.webkit.WebView
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import okhttp3.HttpUrl
+import org.json.JSONArray
+import org.json.JSONObject
+
+// The same anchored expressions drive native insets, page styles and allowed links.
+// An allowed landing page can still need the safe layout. Auth pages never get reader CSS.
+private class ReaderPaths(signIn: String, vararg pages: Pair<PageLayout, String>) {
+    val routes = pages.associate { (layout, path) -> layout to Regex("^/(?:$path)$") }
+    val auth = Regex("^/(?:$signIn)(?:/.*)?$")
+    fun layout(path: String) = routes.entries.firstOrNull { it.value.matches(path) }?.key
+    fun allows(path: String) = layout(path) != null || auth.matches(path)
+}
+
+private val paths = mapOf(
+    Network.INSTAGRAM to ReaderPaths(
+        "accounts/(?:login|onetap|two_factor|confirm_email|password/reset)|challenge|checkpoint|auth_platform",
+        PageLayout.SAFE to "",
+        PageLayout.DETAIL to "p/[A-Za-z0-9_-]+/?",
+        PageLayout.VIDEO to "(?:reels|(?:reels?|tv)/[A-Za-z0-9_-]+)/?"
+    ),
+    Network.X to ReaderPaths(
+        "login|i/flow/(?:login|verify_account|challenge|two_factor_authentication|password_reset)|i/jf/onboarding/web|account/access|sessions",
+        PageLayout.SAFE to "",
+        PageLayout.FEED to "home/?",
+        // A photo or video viewer on X has its own close button and header.
+        PageLayout.DETAIL to "(?:(?:[A-Za-z0-9_]+|i/web)/status/[0-9]+(?:/(?:photo|video)/[0-9]+)?|i/article/[0-9]+)/?"
+    ),
+    Network.XIAOHONGSHU to ReaderPaths(
+        "login|website-login|captcha|security/verify",
+        PageLayout.FEED to "(?:explore/?)?",
+        PageLayout.DETAIL to "(?:explore|discovery/item|user/profile/[a-fA-F0-9]{24})/[a-fA-F0-9]{24}/?"
+    ),
+    Network.DOUYIN to ReaderPaths(
+        "login|passport/web/login|verify|captcha",
+        PageLayout.VIDEO to "(?:video/[0-9]{1,24}/?)?",
+        PageLayout.DETAIL to "note/[0-9]{1,24}/?"
+    )
+)
+
+private val Network.readerPaths get() = paths.getValue(this)
+
+internal fun Network.readerSite(raw: String): HttpUrl? = site(raw)?.takeIf { readerPaths.allows(it.encodedPath) }
+
+internal fun Network.readerLayout(path: String) = readerPaths.layout(path)
+
+internal fun Network.isReadingPage(raw: String): Boolean = site(raw)?.let { readerLayout(it.encodedPath) != null } == true
+
+internal data class ReaderInsets(val top: Int = 0, val bottom: Int = 0)
+
+internal class ReaderScripts(private val assets: AssetManager) {
+    private val script by lazy { assets.open("reader.js").bufferedReader().use { it.readText() } }
+    private val xhsLogin by lazy { assets.open("xhs-login.js").bufferedReader().use { it.readText() } }
+    private val xhsFeed by lazy { assets.open("xhs-feed.js").bufferedReader().use { it.readText() } }
+    private val account by lazy { assets.open("account.js").bufferedReader().use { it.readText() } }
+
+    fun readAccount(view: WebView, network: Network, receive: (String?) -> Unit) {
+        val url = network.site(view.url.orEmpty()) ?: return
+        if (network.readerLayout(url.encodedPath) == null) return
+        val host = JSONObject.quote(url.host)
+        val path = JSONObject.quote(url.encodedPath)
+        view.evaluateJavascript("($account)('${network.id}',$host,$path)", receive)
+    }
+
+    /** Return a commit-time fallback only on WebViews without document-start support. */
+    fun install(view: WebView, network: Network, insets: ReaderInsets, setLoginShade: (Boolean) -> Unit): String? {
+        val origins = network.webHosts.map { "https://$it" }.toSet()
+        // Only the top-level XHS document can request the two chrome tint states.
+        // No replies, JavaScript interface, navigation commands or form data.
+        if (network == Network.XIAOHONGSHU &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(view, "chuanLoginShade", origins) { sender, message, origin, main, _ ->
+                if (!main || message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
+                val url = sender.url.orEmpty()
+                if (origin.host != network.site(url)?.host) return@addWebMessageListener
+                when (message.data) {
+                    "show" -> if (network.isReadingPage(url)) setLoginShade(true)
+                    "hide" -> setLoginShade(false)
+                }
+            }
+        }
+        val arguments = listOf(
+            JSONObject.quote(network.id), JSONArray(origins).toString(),
+            JSONObject(network.readerPaths.routes.entries.associate { it.key.name to it.value.pattern }).toString(),
+            JSONObject.quote(network.readerPaths.auth.pattern),
+            insets.top.toString(), insets.bottom.toString(), readerClearance.value.toInt().toString()
+        ).joinToString(",")
+        val extensions = if (network == Network.XIAOHONGSHU) ",($xhsLogin),($xhsFeed)" else ""
+        val source = "($script)($arguments$extensions);"
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return source
+        WebViewCompat.addDocumentStartJavaScript(view, source, origins)
+        return null
+    }
+}

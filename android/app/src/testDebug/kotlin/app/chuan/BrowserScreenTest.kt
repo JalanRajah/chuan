@@ -1,18 +1,26 @@
 package app.chuan
 
+import android.graphics.Color
+import android.graphics.Insets
 import android.view.View
+import android.view.WindowInsets
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.drawToBitmap
 import androidx.lifecycle.lifecycleScope
 import org.junit.Assert.*
 import org.junit.Before
@@ -35,11 +43,14 @@ class BrowserScreenTest {
     private var covered = false
     private var resets = 0
     private var pageTaps = 0
-    private lateinit var browser: BrowserController
+    private lateinit var session: WebSession
+    private var rendered by mutableStateOf<BrowserController?>(null)
+    private val browser get() = requireNotNull(rendered)
     private lateinit var inputMode: InputModeManager
+    private lateinit var host: View
 
     @Before fun render() {
-        val session = object : WebSession {
+        session = object : WebSession {
             override fun show(network: Network, post: PostLink?) { visits += network }
             override fun cover(covered: Boolean) { this@BrowserScreenTest.covered = covered }
             override fun navigate(action: Navigation) { actions += action }
@@ -51,10 +62,11 @@ class BrowserScreenTest {
             override suspend fun put(record: SavedLink) { entries[record.link] = record }
             override suspend fun remove(link: PostLink) { entries.remove(link) }
         }
-        browser = BrowserController(session, store, ui.activity.lifecycleScope, {})
+        rendered = BrowserController(session, store, ui.activity.lifecycleScope, {})
         ui.runOnUiThread { browser.start() }
         ui.setContent {
             inputMode = LocalInputModeManager.current
+            host = LocalView.current
             BrowserScreen(browser) { size ->
                 AndroidView(
                     factory = { View(it).apply { setOnClickListener { pageTaps++ } } },
@@ -69,6 +81,159 @@ class BrowserScreenTest {
         ui.onNode(isSelected()).performTouchInput { longClick() }
     }
 
+    private val picker by lazy { TestAccounts(session) }
+    private class TestAccounts(delegate: WebSession) : WebSession by delegate, AccountSessions {
+        val switches = mutableListOf<String?>()
+        var ig = AccountList("a", listOf(LocalAccount("a", "Adam", "@adam", 1),
+            LocalAccount("b", "Priya", "@priya", 123)))
+        var x = AccountList("x1", emptyList())
+        override fun readAccounts(network: Network, update: (AccountList) -> Unit) =
+            update(if (network == Network.INSTAGRAM) ig else x)
+        override fun switchAccount(network: Network, id: String?) {
+            switches += id
+            ig = ig.copy(active = id ?: "new")
+        }
+        override fun saveCurrent(network: Network, nickname: String): AccountList {
+            x = x.copy(saved = listOf(LocalAccount(x.active, nickname)))
+            return x
+        }
+    }
+
+    @Test fun selectedTabOnlyOffersItsOwnAccountsAndDoesNotRefreshOnRelease() {
+        ui.runOnIdle {
+            rendered = BrowserController(picker, null, ui.activity.lifecycleScope, { fail(it) })
+            browser.start()
+        }
+        val ig = ui.onNodeWithContentDescription("Instagram")
+        val x = ui.onNodeWithContentDescription("X")
+        x.assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
+        val anchor = ig.fetchSemanticsNode().boundsInRoot
+        ig.performTouchInput { longClick() }
+        ui.onNodeWithText("Adam").assertIsSelected()
+        ui.onNodeWithText("@priya").assertIsDisplayed()
+        ui.onNodeWithContentDescription("上次查看时未读消息 99+ 条").assertExists()
+        ui.onNodeWithText("添加账号").assertIsDisplayed().also {
+            assertTrue(it.fetchSemanticsNode().boundsInRoot.bottom < anchor.top)
+        }
+        ui.runOnIdle { assertTrue(covered) }
+        ui.onNodeWithText("Priya").performClick()
+        ui.runOnIdle { assertEquals(listOf("b"), picker.switches); assertFalse(covered) }
+        ig.performTouchInput { longClick() }
+        ui.onNodeWithText("Priya").assertIsSelected().performClick()
+        ui.runOnIdle { assertTrue(actions.isEmpty()); assertEquals(1, picker.switches.size) }
+        x.performClick().performTouchInput { longClick() }
+        ui.onNodeWithText("Adam").assertDoesNotExist()
+        ui.onNodeWithText("保存当前账号").performClick()
+        ui.onNodeWithText("保存").assertIsNotEnabled()
+        ui.onNode(hasSetTextAction()).performTextInput("My local X")
+        ui.onNodeWithText("保存").performClick()
+        ui.onNodeWithText("My local X").assertIsSelected()
+        ui.runOnIdle { assertTrue(browser.back()); assertFalse(covered) }
+        ui.onNodeWithText("My local X").assertDoesNotExist()
+        x.performClick()
+        ui.runOnIdle { assertEquals(listOf(Navigation.HOME), actions) }
+    }
+
+    @Test fun outsideTapDismissesWithoutReachingWebsiteAndMovedDockCanOpenPicker() {
+        ui.runOnIdle {
+            rendered = BrowserController(picker, null, ui.activity.lifecycleScope, { fail(it) })
+            browser.start()
+        }
+        val tab = ui.onNodeWithContentDescription("Instagram")
+        tab.performTouchInput { swipe(center, Offset(centerX, -1900f), durationMillis = 370) }
+        tab.performTouchInput { longClick() }
+        ui.onNodeWithText("Adam").assertIsDisplayed()
+        ui.onRoot().performTouchInput { click(Offset(10f, height - 12f)) }
+        ui.onNodeWithText("Adam").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(0, pageTaps); assertFalse(covered); assertTrue(actions.isEmpty()) }
+    }
+
+    @Test fun onlyDedicatedVideoReachesBothEdgesAndTheDockDoesNotMoveOnLayoutChanges() {
+        ui.runOnIdle {
+            rendered = BrowserController(session, null, ui.activity.lifecycleScope, {})
+            browser.start()
+            browser.select(Network.DOUYIN)
+            browser.receive(PageState(Network.DOUYIN, layout = PageLayout.VIDEO))
+            host.dispatchApplyWindowInsets(WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, 100, 0, 0))
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+                .build())
+        }
+        val root = ui.onRoot().fetchSemanticsNode().boundsInRoot
+        val web = ui.onNodeWithTag("website")
+        assertEquals(root, web.fetchSemanticsNode().boundsInRoot)
+        val tab = ui.onNodeWithContentDescription("抖音")
+        val position = tab.fetchSemanticsNode().boundsInRoot
+        assertEquals(root.bottom - 48f - with(ui.density) { 20.dp.toPx() }, position.bottom, 1f)
+        ui.runOnIdle { browser.receive(PageState(Network.DOUYIN)) }
+        val login = web.fetchSemanticsNode().boundsInRoot
+        assertEquals(root.top + 100f, login.top, 1f)
+        assertEquals(position.top - with(ui.density) { 12.dp.toPx() }, login.bottom, 1f)
+        assertEquals(position, tab.fetchSemanticsNode().boundsInRoot)
+        ui.runOnIdle { browser.receive(PageState(Network.DOUYIN, layout = PageLayout.DETAIL)) }
+        assertEquals(login, web.fetchSemanticsNode().boundsInRoot)
+        ui.runOnIdle { browser.receive(PageState(Network.DOUYIN, layout = PageLayout.FEED)) }
+        val feed = web.fetchSemanticsNode().boundsInRoot
+        assertEquals(login.top, feed.top, 1f)
+        assertEquals(root.bottom - 48f, feed.bottom, 1f)
+        ui.runOnIdle { browser.receive(PageState(Network.DOUYIN, layout = PageLayout.VIDEO)) }
+        assertEquals(root, web.fetchSemanticsNode().boundsInRoot)
+        assertEquals(position, tab.fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test fun xhsLoginShadesBothInsetsAndTheDockWithoutMovingThePage() {
+        val page = PageState(Network.XIAOHONGSHU, layout = PageLayout.DETAIL)
+        ui.runOnIdle {
+            rendered = BrowserController(session, null, ui.activity.lifecycleScope, {})
+            browser.start()
+            browser.select(page.network)
+            browser.receive(page)
+            host.dispatchApplyWindowInsets(WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, 100, 0, 0))
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+                .build())
+        }
+        val web = ui.onNodeWithTag("website")
+        val bounds = web.fetchSemanticsNode().boundsInRoot
+        val dock = ui.onNode(isSelected()).fetchSemanticsNode().boundsInRoot
+        fun verify(brightness: Int) {
+            // Draw the Compose host directly. Robolectric has no window compositor.
+            val pixels = ui.runOnIdle { host.drawToBitmap() }
+            for (y in listOf(40, dock.center.y.toInt(), pixels.height - 10)) {
+                assertEquals(Color.rgb(brightness, brightness, brightness), pixels.getPixel(20, y))
+            }
+            assertEquals(bounds, web.fetchSemanticsNode().boundsInRoot)
+            assertEquals(dock, ui.onNode(isSelected()).fetchSemanticsNode().boundsInRoot)
+        }
+        verify(255)
+        ui.runOnIdle { browser.receive(page.copy(loginVisible = true)) }
+        verify(191)
+        ui.runOnIdle { browser.receive(page) }
+        verify(255)
+    }
+
+    @Test fun readerKeepsTheBarInPlaceAndExposesOnlyRetryOnErrors() {
+        ui.runOnIdle {
+            rendered = BrowserController(session, null, ui.activity.lifecycleScope, {})
+            browser.start()
+        }
+        val initial = ui.onNode(isSelected()).fetchSemanticsNode().boundsInRoot.bottom
+        for (network in Network.entries) {
+            if (network != Network.INSTAGRAM) ui.onNodeWithContentDescription(network.title).performClick()
+            val active = ui.onNodeWithContentDescription(network.title).assertIsSelected()
+            assertEquals(initial, active.fetchSemanticsNode().boundsInRoot.bottom, 1f)
+            active.assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
+            ui.onNodeWithText("本机收藏").assertDoesNotExist()
+        }
+        ui.runOnIdle {
+            browser.receive(PageState(Network.DOUYIN, error = "网页载入失败"))
+            assertTrue(actions.isEmpty())
+        }
+        ui.onNodeWithText("外部打开").assertDoesNotExist()
+        ui.onNodeWithText("重试").performClick()
+        ui.runOnIdle { assertEquals(listOf(Navigation.RELOAD), actions) }
+    }
+
     @Test fun floatingBarLeavesTheFullViewportTappableOutsideItsBounds() {
         val web = ui.onNodeWithTag("website")
         val page = web.fetchSemanticsNode().boundsInRoot
@@ -77,11 +242,14 @@ class BrowserScreenTest {
         val x = ui.onNodeWithContentDescription("X")
         ui.onNodeWithContentDescription("功能菜单").assertDoesNotExist()
         ui.onNodeWithText("本机收藏").assertDoesNotExist()
-        ui.onAllNodes(hasClickAction()).assertCountEquals(2)
+        ui.onAllNodes(hasClickAction()).assertCountEquals(4)
         val first = ig.fetchSemanticsNode().boundsInRoot
-        val last = x.fetchSemanticsNode().boundsInRoot
+        val red = ui.onNodeWithContentDescription("小红书").fetchSemanticsNode().boundsInRoot
+        val last = ui.onNodeWithContentDescription("抖音").fetchSemanticsNode().boundsInRoot
+        assertEquals(page.center.x, x.fetchSemanticsNode().boundsInRoot.right, 1f)
+        assertEquals(page.center.x, red.left, 1f)
         assertEquals(page.center.x, (first.left + last.right) / 2, 1f)
-        assertTrue(last.right - first.left < page.width / 2)
+        assertTrue(first.left > page.width * .1f && last.right < page.width * .9f)
         ig.assertWidthIsEqualTo(52.dp)
         x.assertWidthIsEqualTo(52.dp)
         ig.assertHeightIsEqualTo(48.dp).assertWidthIsAtLeast(48.dp)
@@ -125,7 +293,10 @@ class BrowserScreenTest {
         ig.performKeyInput { pressKey(Key.DirectionRight) }
         x.assertIsSelected()
         x.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
-        x.performKeyInput { pressKey(Key.MoveHome) }
+        x.performKeyInput { pressKey(Key.MoveEnd) }
+        val dy = ui.onNodeWithContentDescription("抖音")
+        dy.assertIsSelected().performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        dy.performKeyInput { pressKey(Key.MoveHome) }
         ig.assertIsSelected()
         ui.runOnIdle { assertTrue(actions.isEmpty()) }
     }
@@ -144,6 +315,44 @@ class BrowserScreenTest {
             assertEquals(listOf(Network.INSTAGRAM, Network.X, Network.INSTAGRAM), visits)
             assertEquals(listOf(Navigation.HOME), actions)
         }
+    }
+
+    @Test fun dragToFourthTabThenReselectOpensDouyinHome() {
+        val dy = ui.onNodeWithContentDescription("抖音")
+        dy.assertWidthIsEqualTo(52.dp).assertHeightIsEqualTo(48.dp)
+        ui.onNodeWithContentDescription("Instagram").performTouchInput {
+            swipe(center, center + Offset(width * 3f, 0f), durationMillis = 360)
+        }
+        dy.assertIsSelected().performClick()
+        ui.runOnIdle {
+            assertEquals(listOf(Network.INSTAGRAM, Network.DOUYIN), visits)
+            assertEquals(listOf(Navigation.HOME), actions)
+        }
+    }
+
+    @Test fun thirdTabCanBeDraggedToReselectedAndResetIndependently() {
+        val red = ui.onNodeWithContentDescription("小红书")
+        red.assertWidthIsEqualTo(52.dp).assertHeightIsEqualTo(48.dp)
+        val initial = red.fetchSemanticsNode().boundsInRoot
+        ui.onNodeWithContentDescription("Instagram").performTouchInput {
+            swipe(center, center + Offset(width * 2f, 0f), durationMillis = 360)
+        }
+        red.assertIsSelected().performClick()
+        val moved = red.fetchSemanticsNode().boundsInRoot
+        val page = ui.onNodeWithTag("website").fetchSemanticsNode().boundsInRoot
+        assertTrue(page.bottom - moved.bottom >= moved.height)
+        assertTrue(moved.bottom < initial.bottom)
+        openMenu()
+        ui.onNodeWithText("重置本站登录").performClick()
+        ui.onNodeWithText("重置 小红书 登录？").assertIsDisplayed()
+        ui.onNodeWithText("确认重置").performClick()
+        ui.runOnIdle {
+            assertEquals(1, resets)
+            assertEquals(listOf(Network.INSTAGRAM, Network.XIAOHONGSHU, Network.XIAOHONGSHU), visits)
+            assertEquals(listOf(Navigation.HOME), actions)
+        }
+        ui.onNodeWithContentDescription("Instagram").performClick()
+        assertEquals(initial, red.fetchSemanticsNode().boundsInRoot)
     }
 
     @Test fun savedSheetAndLinkImport() {

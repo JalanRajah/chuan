@@ -1,0 +1,292 @@
+// Installed in the top-level website only. No page data is returned to the host.
+function installReader(site, origins, pagePaths, authPaths, initialTop, initialBottom, dock, installXhsLogin, installXhsFeed) {
+  if (window !== top || !origins.includes(location.origin)) return
+  const key = Symbol.for('chuan.reader')
+  if (window[key]) return
+  window[key] = true
+
+  const routes = Object.entries(pagePaths).map(([kind, path]) => [kind, new RegExp(path)])
+  const auth = new RegExp(authPaths)
+  const layoutFor = path => routes.find(([, pattern]) => pattern.test(path))?.[0]
+  const reading = () => !!layoutFor(location.pathname)
+  const allowed = url => origins.includes(url.origin) && !url.username && !url.password &&
+    (layoutFor(url.pathname) || auth.test(url.pathname))
+  const seekBar = '#slidelist .xgplayer:not(:fullscreen) .xgplayer-controls .xgplayer-progress'
+
+  // Keep the content, media controls, detail close buttons and official sign-in prompts.
+  const controls = {
+    dy: `
+      #douyin-mobile-header, #douyin-header, #douyin-sidebar,
+      [data-e2e="douyin-header"], [data-e2e="douyin-sidebar"],
+      #videoSideBar, #videoSideCard, [data-e2e="feed-comment-icon"], [data-e2e="feed-follow-icon"],
+      [data-e2e="video-play-more"], [data-e2e="video-avatar"],
+      [data-e2e="video-player-digg"], [data-e2e="video-player-comment"],
+      [data-e2e="video-player-collect"], [data-e2e="video-player-share"],
+      [data-e2e="video-player-follow"], [data-e2e="comment-list"],
+      a[href^="/search/"], a[href^="snssdk1128:"],
+      a[href^="https://live.douyin.com/"], a[href^="https://creator.douyin.com/"]`,
+    xhs: `
+      .header-container, .main-container .side-bar, .bottom-menu,
+      .feeds-page .channel-container, .floating-btn-sets,
+      .xhs-translate-banner, .xhs-feedback-notice,
+      .note-item .like-wrapper, .note-container .comments-container,
+      .note-container .interactions, .note-container .like-wrapper, .note-container .collect-wrapper,
+      .note-container .follow-btn, .note-container .follow-wrapper,
+      .note-container .engage-bar, .note-container .share-wrapper,
+      .note-container .comment-input, .note-container .author .reds-button-new`,
+    x: `
+      [data-testid="BottomBar"], [data-testid="sidebarColumn"],
+      [data-testid="SideNav_NewTweet_Button"], [data-testid="FloatingActionButtons_Tweet_Button"],
+      [data-testid="AppTabBar_Home_Link"], [data-testid="AppTabBar_Explore_Link"],
+      [data-testid="AppTabBar_Notifications_Link"], [data-testid="AppTabBar_DirectMessage_Link"],
+      [data-testid="AppTabBar_Profile_Link"], [data-testid="TopNavBar"],
+      [data-testid="tweetTextarea_0"], [data-testid="tweetButtonInline"],
+      [data-testid="reply"], [data-testid="retweet"], [data-testid="unretweet"],
+      [data-testid="like"], [data-testid="unlike"], [data-testid="bookmark"],
+      [data-testid="removeBookmark"], [data-testid="caret"], [data-testid$="-follow"], [data-testid$="-unfollow"],
+      [data-testid="DMDrawer"], [data-testid="GrokDrawer"], [data-testid="UserCell"] [data-testid$="-follow"],
+      a[href^="/compose/"], a[href^="/messages"], a[href^="/notifications"], a[href$="/analytics"],
+      a[href="/explore"], a[href="/settings"], a[href="/i/bookmarks"], a[href^="/i/grok"],
+      a[href^="/i/flow/signup"], a[href^="twitter://"], a[href^="https://play.google.com/"]`,
+    ig: `
+      nav[role="navigation"], [role="navigation"] a[href^="/direct/"],
+      a[href^="/accounts/activity"], a[href^="/direct/"], a[href^="/explore/"],
+      a[href^="/create/"], a[href^="/accounts/edit"], a[href^="/stories/"],
+      a[href^="instagram://"], a[href^="/accounts/emailsignup"], a[href^="https://play.google.com/"],
+      [data-testid="post-comment-root"], form:has(textarea),
+      [aria-label="New post"], [aria-label="新帖子"], [aria-label="Notifications"], [aria-label="通知"]`
+  }[site]
+
+  const labels = [
+    'Like', 'Unlike', 'Comment', 'Reply', 'Repost', 'Share', 'Share post', 'Send', 'Save', 'Remove bookmark',
+    'Bookmark', 'Follow', 'Unfollow', 'More options', 'More actions',
+    '赞', '点赞', '取消赞', '取消点赞', '评论', '回复', '转发', '分享', '分享帖子', '发送',
+    '收藏', '取消收藏', '保存', '关注', '取消关注', '更多选项', '更多操作'
+  ].map(name => '[aria-label="' + name + '"]').join(',')
+  const actions = controls + ', :is(button,[role="button"]):is(' + labels + ')'
+  // Only full-height players need the host's cutout and gesture insets inside the page.
+  const videoInsets = `
+    :root {
+      --chuan-head: max(var(--chuan-top, ${initialTop}px), env(safe-area-inset-top, 0px));
+      --chuan-clearance: calc(${dock}px + max(var(--chuan-bottom, ${initialBottom}px), env(safe-area-inset-bottom, 0px)));
+    }`
+  const layouts = {
+    dy: { VIDEO: `
+      /* Size the route before the feed mounts, including the initial loading frame. */
+      body, #root, #root > .header-ui {
+        width: 100% !important; min-width: 0 !important; overflow-x: hidden !important;
+      }
+      #root > div > div:has(> .parent-route-container), .parent-route-container, #slidelist {
+        margin: 0 !important; padding: 0 !important; width: 100vw !important;
+        height: 100vh !important; min-height: 0 !important;
+      }
+      #slidelist [data-e2e="slideList"], #slidelist [data-e2e="slideList"] > div:has(.dySwiperSlide),
+      #slidelist .dySwiperSlide, #slidelist .sliderVideo {
+        width: 100vw !important; max-width: 100vw !important; height: 100vh !important;
+      }
+      /* The media uses the whole slide. Only the caption and seek bar move. */
+      #slidelist .slider-video:not(:fullscreen) {
+        top: 0 !important; height: 100% !important;
+      }
+      #slidelist .xgplayer:not(:fullscreen) {
+        border-radius: 0 !important;
+      }
+      #slidelist .xgplayer:not(:fullscreen) .xg-video-container {
+        inset: 0 !important; width: 100% !important; height: 100% !important;
+      }
+      #slidelist .xg-video-container video {
+        width: 100% !important; height: 100% !important; object-fit: contain !important;
+      }
+      /* The site's progress track and caption are anchored above a 48px button row. */
+      #slidelist .xgplayer:not(:fullscreen) :is(.xgplayer-controls, #video-info-wrap) {
+        translate: 0 calc(48px - var(--chuan-clearance)) !important;
+      }
+      #slidelist .xgplayer:not(:fullscreen) .xgplayer-controls :is(.xg-left-grid, .xg-right-grid) {
+        display: none !important;
+      }
+      #slidelist .xgplayer:not(:fullscreen) .xgplayer-controls {
+        pointer-events: none !important;
+        background: transparent !important;
+      }
+      ${seekBar} {
+        pointer-events: auto !important;
+        touch-action: pan-y !important;
+      }
+      ${seekBar}[data-chuan-seeking] .xgplayer-progress-played {
+        width: var(--chuan-seek) !important;
+      }
+      /* Continue the caption shadow to the bottom edge without a seam at the seek bar. */
+      #slidelist .xgplayer:not(:fullscreen) .mobile-video-info-mask {
+        bottom: calc(-1 * var(--chuan-clearance)) !important;
+        height: calc(160px + var(--chuan-clearance)) !important;
+        background: linear-gradient(to top, rgba(0,0,0,.12), rgba(0,0,0,.4) var(--chuan-clearance), transparent) !important;
+        pointer-events: none !important;
+      }
+      #slidelist [data-e2e="feed-video-nickname"] { pointer-events: none !important; }`,
+      DETAIL: `
+        #root, .parent-route-container { min-width: 0 !important; max-width: 100vw !important; }
+        #root main :is(img,video) { max-width: 100% !important; max-height: 100dvh !important; }`
+    },
+    xhs: { base: `
+      .layout .main-container, .main-container .main-content, .feeds-page {
+        margin-top: 0 !important; padding-top: 0 !important;
+      }
+      .main-container .with-side-bar { margin-left: 0 !important; }
+      .note-item .author-wrapper, .note-container .author { pointer-events: none !important; }
+      .note-container { max-width: 100vw !important; max-height: 100dvh !important; }`,
+      FEED: `
+        .feeds-page { padding-bottom: ${dock}px !important; }
+        .login-container, .note-detail-mask .note-container {
+          max-height: calc(100dvh - ${dock}px) !important;
+        }`,
+      DETAIL: `
+        .note-container :is(.media-container, .swiper, video) {
+          max-height: 100dvh !important; max-width: 100vw !important;
+        }`
+    },
+    x: { base: `
+      header[role="banner"]:has(a[href="/home"]), nav:has(a[href="/notifications"]),
+      [role="group"]:has([data-testid="reply"],[data-testid="retweet"]),
+      [data-testid="primaryColumn"] [role="tablist"]:has([role="tab"]),
+      [data-testid="primaryColumn"] [data-testid="toolBar"]:has([data-testid="fileInput"]) {
+        display: none !important;
+      }`,
+      FEED: `
+        [data-testid="primaryColumn"] { padding-bottom: ${dock}px !important; }`,
+      DETAIL: `
+        [data-testid="swipe-to-dismiss"] :is(img,video), [role="dialog"] video {
+          max-height: 100dvh !important; object-fit: contain !important;
+        }`
+    },
+    ig: { base: `
+      header:has(a[href^="/direct/"]), [role="navigation"]:has(a[href="/reels/"]) {
+        display: none !important;
+      }`,
+      SAFE: `
+        /* The welcome screen places a text fallback below the logo and its footer
+           image a couple of pixels past the viewport. Leave signed-in articles alone. */
+        section > nav div:has(> svg[role="img"]:only-child) { font-size: 0 !important; line-height: 0 !important; }
+        section > main[role="main"] > div > div:only-child > img:only-child {
+          translate: 0 -12px !important;
+        }`,
+      VIDEO: `
+        main video, article video { object-fit: contain !important; }
+        header:has(a[href^="/accounts/login"]) { padding-top: var(--chuan-head) !important; }
+        :is(main, article) video::-webkit-media-controls-panel { padding-bottom: var(--chuan-clearance); }`,
+      DETAIL: `
+        article video { max-height: 100dvh !important; object-fit: contain !important; }`
+    }
+  }[site]
+  const login = site === 'xhs' ? installXhsLogin?.() : null
+  const feed = site === 'xhs' ? installXhsFeed?.() : null
+  const common = (layouts.base || '') + (login?.css || '') + (feed?.css || '') + `
+    ${actions}, input[type="file"] { display: none !important; }
+    :is(button,[role="button"]):not(:has(article,video)):has(svg:is(${labels})) {
+      display: none !important;
+    }`
+
+  // A single stylesheet handles lazy-loaded cards and same-document navigation.
+  let sheet
+  let style
+  let applied
+  function update() {
+    const kind = layoutFor(location.pathname)
+    const css = () => common + (kind === 'VIDEO' ? videoInsets : '') +
+      (kind === 'FEED' ? `html, body { scroll-padding-bottom: ${dock}px; }` : '') +
+      (layouts[kind] || '')
+    if ('adoptedStyleSheets' in document && 'replaceSync' in CSSStyleSheet.prototype) {
+      if (!sheet) sheet = new CSSStyleSheet()
+      if (kind && applied !== kind) sheet.replaceSync(css())
+      const active = document.adoptedStyleSheets.includes(sheet)
+      if (active !== !!kind) {
+        document.adoptedStyleSheets = active ? document.adoptedStyleSheets.filter(s => s !== sheet)
+          : [...document.adoptedStyleSheets, sheet]
+      }
+    } else if (document.documentElement) {
+      if (!style) style = document.createElement('style')
+      if (kind && applied !== kind) style.textContent = css()
+      if (!kind) style.remove()
+      else if (!style.isConnected) (document.head || document.documentElement).append(style)
+    } else return
+    login?.setEnabled(!!kind)
+    // A note may open as a layer above the same feed. Keep its scroll geometry.
+    feed?.setEnabled(kind === 'FEED' || kind === 'DETAIL')
+    applied = kind
+  }
+
+  function cancel(event) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+  function restrict(event) {
+    if (!reading() || !(event.target instanceof Element)) return
+    const target = event.target
+    if (target.closest(actions)) return cancel(event)
+    const link = target.closest('a[href]')
+    if (!link) return
+    try {
+      if (!allowed(new URL(link.getAttribute('href'), document.baseURI))) cancel(event)
+    } catch {
+      cancel(event)
+    }
+  }
+  window.addEventListener('click', restrict, true)
+  window.addEventListener('auxclick', restrict, true)
+  // The mobile track displays playback progress but doesn't seek on touch in WebView.
+  // Preview the drag on the existing track and seek only once, on release.
+  if (site === 'dy') window.addEventListener('touchstart', event => {
+    if (layoutFor(location.pathname) !== 'VIDEO' || event.touches.length !== 1 || !(event.target instanceof Element)) return
+    const bar = event.target.closest(seekBar)
+    const video = bar?.closest('.xgplayer')?.querySelector('.xg-video-container video')
+    if (!video?.seekable.length || !Number.isFinite(video.duration)) return
+    const { left, width } = bar.getBoundingClientRect()
+    if (!width) return
+    const start = event.touches[0]
+    const fraction = x => Math.max(0, Math.min(1, (x - left) / width))
+    const gesture = new AbortController()
+    const options = { signal: gesture.signal, capture: true, passive: true }
+    const reset = () => {
+      gesture.abort()
+      bar.removeAttribute('data-chuan-seeking')
+      bar.style.removeProperty('--chuan-seek')
+    }
+    bar.addEventListener('touchmove', move => {
+      if (move.touches.length !== 1) return reset()
+      const point = move.touches[0]
+      const dx = Math.abs(point.clientX - start.clientX)
+      const dy = Math.abs(point.clientY - start.clientY)
+      if (dy > 6 && dy > dx) return reset()
+      bar.toggleAttribute('data-chuan-seeking', true)
+      bar.style.setProperty('--chuan-seek', fraction(point.clientX) * 100 + '%')
+    }, options)
+    bar.addEventListener('touchcancel', reset, options)
+    bar.addEventListener('touchend', end => {
+      reset()
+      if (!end.touches.length && end.changedTouches[0]?.identifier === start.identifier &&
+          layoutFor(location.pathname) === 'VIDEO' && video.isConnected && Number.isFinite(video.duration)) {
+        video.currentTime = fraction(end.changedTouches[0].clientX) * video.duration
+      }
+    }, options)
+  }, { capture: true, passive: true })
+  window.addEventListener('dblclick', event => {
+    if ((site === 'ig' || site === 'dy') && reading() && event.target instanceof Element &&
+        event.target.closest('article,video,img,xgplayer,.xgplayer,[data-e2e="feed-active-video"]')) cancel(event)
+  }, true)
+  window.addEventListener('keydown', event => {
+    if (site === 'x' && reading() && event.target instanceof Element &&
+        !event.ctrlKey && !event.metaKey && !event.altKey &&
+        !event.target.closest('input,textarea,[contenteditable="true"],[role="dialog"]') &&
+        /^[bnlmfrtus]$/i.test(event.key)) cancel(event)
+  }, true)
+  // Also handle SPA navigation without replacing history methods or changing form submissions.
+  if (window.navigation) {
+    navigation.addEventListener('navigate', event => {
+      if (reading() && event.cancelable && !allowed(new URL(event.destination.url))) event.preventDefault()
+    })
+    navigation.addEventListener('currententrychange', update)
+  }
+  window.addEventListener('popstate', update)
+  window.addEventListener('pageshow', update)
+  document.addEventListener('DOMContentLoaded', update, { once: true })
+  update()
+}

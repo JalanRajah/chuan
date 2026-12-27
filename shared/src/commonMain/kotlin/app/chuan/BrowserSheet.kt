@@ -116,13 +116,13 @@ private fun Editor(controller: BrowserController, editor: Panel.Editor) {
         if (editor.link == null) {
             OutlinedTextField(
                 value = raw, onValueChange = { raw = it.take(4096) }, label = { Text("帖子链接") },
-                placeholder = { Text("粘贴 Instagram 或 X 链接") }, singleLine = true, enabled = enabled,
+                placeholder = { Text("粘贴 Instagram、X、小红书或抖音链接") }, singleLine = true, enabled = enabled,
                 isError = raw.isNotEmpty() && post == null, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), shape = RoundedCornerShape(15.dp)
             )
         }
         if (post == null) {
-            Text("支持 Instagram 帖子、Reels 和 X 帖子的 HTTPS 链接。导入时会移除分享参数。",
+            Text("支持 Instagram、X、小红书和抖音帖子的 HTTPS 完整链接。导入时会移除分享参数。",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 22.sp)
         } else if (controller.ready) {
             key(post) {
@@ -183,7 +183,7 @@ private fun About() {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Chuan Browser", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        Text("点按或拖动底栏切换网站。再次点按当前图标可回到 Instagram Reels 或 X 主页。")
+        Text("点按或拖动底栏切换网站。再次点按当前图标可回到 Instagram Reels、X 主页、小红书发现页或抖音推荐页。")
         Text("网站分别保留登录状态。帖子链接、标题、标签和备注保存在本机。重置网站登录不会清空收藏。")
         HorizontalDivider()
         Text("开源组件", fontWeight = FontWeight.SemiBold)

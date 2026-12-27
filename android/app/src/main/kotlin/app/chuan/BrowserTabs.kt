@@ -2,32 +2,49 @@ package app.chuan
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
-import androidx.core.net.toUri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
 import android.widget.FrameLayout
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** One visible website at a time. The two WebViews keep their own history, scroll and profile. */
+/** One visible website at a time. Each tab keeps its history, scroll position and profile. */
 internal class BrowserTabs(
     private val activity: BrowserActivity,
     private val pane: FrameLayout,
     private val views: SiteWebViews = AndroidSiteWebViews(activity),
     private val notify: (PageState) -> Unit
-) : WebSession {
-    private val media = WebMediaPicker(activity, activity::showMessage)
+) : WebSession, AccountSessions {
     private val pages = mutableMapOf<Network, Tab>()
+    // One previous account across the entire app. It keeps its original isolated
+    // WebView, never shares a navigation stack and is always hidden and muted.
+    private class Previous(val profile: String, val tab: Tab)
+    private var previous: Previous? = null
     private var current: Tab? = null
     private var paused = false
     private var covered = false
+    private var accountRequest = 0L
+    private var imageJob: Job? = null
+    private var insets = ReaderInsets()
+
+    fun setInsets(value: ReaderInsets) {
+        if (insets == value) return
+        insets = value
+        pages.values.forEach { it.updatePlayerInsets() }
+        previous?.tab?.updatePlayerInsets()
+    }
 
     private var selected = Network.entries.first()
     private var selectedPost: PostLink? = null
 
     override fun show(network: Network, post: PostLink?) {
         require(post == null || post.network == network)
-        media.cancel()
         selected = network
         selectedPost = post
         try {
@@ -49,13 +66,100 @@ internal class BrowserTabs(
 
     override fun cover(covered: Boolean) {
         if (this.covered == covered) return
+        if (!covered) cancelAccountRead()
         this.covered = covered
-        if (covered) media.cancel()
         current?.sync()
     }
 
+    private fun cancelAccountRead() {
+        accountRequest++
+        imageJob?.cancel()
+        imageJob = null
+    }
+
+    override fun readAccounts(network: Network, update: (AccountList) -> Unit) {
+        val profiles = requireNotNull(views.accounts)
+        cancelAccountRead()
+        val request = accountRequest
+        val saved = profiles.list(network)
+        update(saved)
+        val tab = current?.takeIf { it.network == network } ?: return
+        fun valid() = request == accountRequest && current === tab && covered
+        fun loadPictures(rows: AccountList) {
+            imageJob?.cancel()
+            if (rows.saved.none { it.avatar == null }) return
+            imageJob = activity.lifecycleScope.launch {
+                val result = withContext(Dispatchers.Default) { profiles.withAvatars(rows) }
+                if (valid() && result != rows) update(result)
+            }
+        }
+        loadPictures(saved)
+        val url = tab.view.url ?: return
+        if (!network.isReadingPage(url) || tab.document.error.isNotEmpty() || tab.document.loginVisible) return
+        // Let the local list open independently of the site's navigation badge.
+        tab.view.postOnAnimation {
+            if (!valid() || tab.view.url != url) return@postOnAnimation
+            views.readerScripts?.readAccount(tab.view, network) { raw ->
+                if (!valid()) return@readAccount
+                activity.lifecycleScope.launch {
+                    val badge = withContext(Dispatchers.Default) { profiles.parseBadge(raw) } ?: return@launch
+                    if (!valid() || tab.view.url != url) return@launch
+                    profiles.refresh(network, saved.active, badge)
+                    val refreshed = profiles.list(network)
+                    if (refreshed != saved) {
+                        update(refreshed)
+                        loadPictures(refreshed)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun saveCurrent(network: Network, nickname: String): AccountList {
+        require(network == current?.network)
+        val profiles = requireNotNull(views.accounts)
+        profiles.save(network, nickname)
+        cancelAccountRead()
+        return profiles.list(network)
+    }
+
+    override fun switchAccount(network: Network, id: String?) {
+        require(network == selected && covered)
+        val profiles = requireNotNull(views.accounts)
+        val target = profiles.target(network, id)
+        val outgoing = profiles.active(network)
+        if (outgoing == target) return
+        val cached = previous?.takeIf {
+            it.profile == target && it.tab.network == network && it.tab.canRetain()
+        }?.tab
+        // Only retire the current page once binding and activation have succeeded.
+        val replacement = cached ?: Tab(network, target)
+        try {
+            profiles.activate(network, target)
+        } catch (failure: Exception) {
+            if (cached == null) replacement.dispose()
+            throw failure
+        }
+        if (cached != null) previous = null else releasePrevious()
+        hide()
+        pages.put(network, replacement)?.let { old ->
+            if (old.canRetain()) previous = Previous(outgoing, old) else old.dispose()
+        }
+        show(network)
+    }
+
+    fun releasePrevious() {
+        val old = previous ?: return
+        previous = null
+        old.tab.dispose()
+    }
+
+    fun trimMemory() {
+        releasePrevious()
+        views.accounts?.clearImages()
+    }
+
     private fun hide() {
-        media.cancel()
         val old = current
         current = null
         old?.sync()
@@ -69,17 +173,15 @@ internal class BrowserTabs(
     override fun back(): Boolean {
         val tab = current ?: return false
         if (covered || !tab.view.canGoBack()) return false
-        media.cancel()
         tab.view.goBack()
         return true
     }
 
     override fun navigate(action: Navigation) {
-        media.cancel()
         val tab = current
+        if (action == Navigation.OPEN_EXTERNAL) return
         if (tab == null) {
-            if (action == Navigation.OPEN_EXTERNAL) activity.offerExternal((selectedPost?.url ?: selected.home).toUri())
-            else show(selected, if (action == Navigation.RELOAD) selectedPost else null)
+            show(selected, if (action == Navigation.RELOAD) selectedPost else null)
             return
         }
         val view = tab.view
@@ -89,50 +191,74 @@ internal class BrowserTabs(
             Navigation.HOME -> tab.load(tab.network.home)
             Navigation.RELOAD -> {
                 val url = view.url.orEmpty()
-                if (tab.network.site(url) != null) {
+                val site = tab.network.readerSite(url)
+                // The form opens inside Instagram's site. Reloading its route as a document can fail.
+                if (site == null) {
+                    tab.load(tab.network.home)
+                } else if (tab.network == Network.INSTAGRAM &&
+                    (url == "${INSTAGRAM_LANDING}accounts/login/" || site.isReelsLogin())) {
+                    tab.load(INSTAGRAM_LANDING)
+                } else {
                     tab.document.start(url)
                     tab.sync()
                     tab.publish()
                     view.reload()
-                } else tab.load(tab.document.destination)
+                }
             }
-            Navigation.OPEN_EXTERNAL -> {
-                // Never hand off a login or challenge URL.
-                val target = if (tab.document.waitingForContent || tab.document.error.isNotEmpty())
-                    tab.document.destination else selected.publicDestination(view.url.orEmpty())
-                activity.offerExternal(target.toUri())
-            }
+            Navigation.OPEN_EXTERNAL -> Unit
         }
     }
 
     override fun reset(network: Network) {
+        if (previous?.tab?.network == network) releasePrevious()
         if (current?.network == network) hide()
         pages.remove(network)?.dispose()
         views.reset(network)
     }
 
     fun destroy() {
-        media.cancel()
+        cancelAccountRead()
         current = null
+        releasePrevious()
         pages.values.forEach { it.dispose() }
         pages.clear()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private inner class Tab(val network: Network) : WebViewClient() {
-        val view = views.create(network)
+    private inner class Tab(val network: Network, profile: String? = null) : WebViewClient() {
+        val view = views.create(network, profile)
         var started = false
             private set
         val document = DocumentLoad(network)
+        private val initialInsets = insets
+        private var appliedInsets = initialInsets
+        private val commitScript: String?
+        private var resumed: Boolean? = null
+
+        fun canRetain(): Boolean {
+            if (!views.canRetainAccount || document.waitingForContent || document.error.isNotEmpty() ||
+                document.loginVisible) return false
+            val site = network.site(view.url.orEmpty()) ?: return false
+            return when (network.readerLayout(site.encodedPath)) {
+                PageLayout.FEED, PageLayout.VIDEO, PageLayout.DETAIL -> true
+                PageLayout.SAFE, null -> false
+            }
+        }
 
         init {
             view.isSaveEnabled = false
             view.visibility = View.INVISIBLE
+            if (network == Network.DOUYIN) view.setBackgroundColor(Color.rgb(22, 24, 35))
             view.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                // Respect the site's mobile viewport and the system WebView's default mobile UA.
                 useWideViewPort = true
+                // The mobile site links to the app download instead of the web Discover feed.
+                // Request the desktop layout only for this tab, keeping the system WebView engine.
+                if (network == Network.XIAOHONGSHU) {
+                    userAgentString = userAgentString.forDesktopLayout()
+                    loadWithOverviewMode = true
+                }
                 loadsImagesAutomatically = true
                 // Let Reels and the X player start inline. Only relax the gesture requirement
                 // where hidden tabs can be muted independently.
@@ -144,6 +270,15 @@ internal class BrowserTabs(
                 javaScriptCanOpenWindowsAutomatically = false
                 setSupportMultipleWindows(false)
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            }
+            // The reader never launches the Android share or upload surfaces.
+            view.setDownloadListener { _, _, _, _, _ -> }
+            view.setOnLongClickListener {
+                view.hitTestResult.type != WebView.HitTestResult.EDIT_TEXT_TYPE && network.isReadingPage(view.url.orEmpty())
+            }
+            commitScript = views.readerScripts?.install(view, network, initialInsets) { visible ->
+                document.loginVisible = visible
+                publish()
             }
             view.webViewClient = this
             view.webChromeClient = object : WebChromeClient() {
@@ -159,14 +294,7 @@ internal class BrowserTabs(
                     filePathCallback: ValueCallback<Array<Uri>>,
                     fileChooserParams: FileChooserParams
                 ): Boolean {
-                    if (webView !== view || paused || !canChooseMedia()) {
-                        filePathCallback.onReceiveValue(null)
-                    } else {
-                        media.open(fileChooserParams) { selected ->
-                            // The system picker may return while the activity is still paused.
-                            filePathCallback.onReceiveValue(selected?.takeIf { canChooseMedia() })
-                        }
-                    }
+                    filePathCallback.onReceiveValue(null)
                     return true
                 }
 
@@ -175,7 +303,9 @@ internal class BrowserTabs(
                     else callback.onCustomViewHidden()
                 }
 
-                override fun onHideCustomView() = activity.leaveFullscreen()
+                override fun onHideCustomView() {
+                    if (current === this@Tab) activity.leaveFullscreen()
+                }
             }
             pane.addView(view, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -190,13 +320,12 @@ internal class BrowserTabs(
             publish()
         }
 
-        private fun canChooseMedia() = current === this && !covered && document.error.isEmpty() &&
-            !activity.isFinishing && !activity.isDestroyed && network.site(view.url.orEmpty()) != null
-
         fun sync() {
             val shown = current === this && document.error.isEmpty()
             val active = shown && !paused && !covered
             view.visibility = if (shown) View.VISIBLE else View.INVISIBLE
+            if (resumed == active) return
+            resumed = active
             view.importantForAccessibility = if (active) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                 else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             if (views.canMute) views.mute(view, !active)
@@ -220,46 +349,72 @@ internal class BrowserTabs(
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame) return request.url.scheme != "https"
             val url = request.url.toString()
-            if (network.site(url) != null) return false
-            if (request.hasGesture() && current === this && !paused && !covered) {
-                val target = secure(url)
-                if (target != null) activity.offerExternal(target.toString().toUri())
-                else activity.showMessage("只允许打开 HTTPS 网页")
+            val site = network.readerSite(url) ?: return true
+            if (!request.isRedirect) return false
+            // Direct loads of the Reels login redirect can return an empty 429.
+            if (network == Network.INSTAGRAM && document.openingHome &&
+                request.method == "GET" && !request.hasGesture() && site.isReelsLogin()) {
+                load(INSTAGRAM_LANDING)
+                return true
             }
-            return true
+            // Redirect errors can arrive before onPageStarted or a change to view.url.
+            document.start(url, fromApp = false)
+            return false
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            if (!request.isForMainFrame || network.site(request.url.toString()) != null) return null
+            if (!request.isForMainFrame || network.readerSite(request.url.toString()) != null) return null
             return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
         }
 
         private fun reportFailure(message: String) {
             document.fail(message)
-            if (current === this) media.cancel()
             sync()
             publish()
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-            if (current === this) media.cancel()
-            if (network.site(url) == null) {
+            if (network.readerSite(url) == null) {
                 view.stopLoading()
-                return reportFailure("已阻止跨站跳转")
+                return reportFailure("仅支持浏览帖子")
             }
-            document.start(url)
+            document.pageStarted(url)
             sync()
             publish()
         }
 
-        override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) = publish()
+        override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) {
+            // A site's history.pushState can change sections without another document request.
+            if (url == view.url && network.site(url) != null && network.readerSite(url) == null) {
+                return reportFailure("仅支持浏览帖子")
+            }
+            // Insets may have changed on a login form that now switches back to a player.
+            updatePlayerInsets()
+            publish()
+        }
+
+        fun updatePlayerInsets() {
+            if (appliedInsets == insets) return
+            val page = network.site(view.url.orEmpty()) ?: return
+            if (network.readerLayout(page.encodedPath) != PageLayout.VIDEO) return
+            appliedInsets = insets
+            view.evaluateJavascript(
+                "document.documentElement?.style.setProperty('--chuan-top', '${insets.top}px');" +
+                    "document.documentElement?.style.setProperty('--chuan-bottom', '${insets.bottom}px')", null
+            )
+        }
 
         override fun onPageCommitVisible(view: WebView, url: String) {
+            commitScript?.let { view.evaluateJavascript(it, null) }
+            // The initial stylesheet already reserves the right space unless the system bars changed.
+            appliedInsets = initialInsets
+            updatePlayerInsets()
             document.visible(url, view.url, finished = false)
             publish()
         }
 
         override fun onPageFinished(view: WebView, url: String) {
+            commitScript?.let { view.evaluateJavascript(it, null) }
             document.visible(url, view.url, finished = true)
             publish()
         }
@@ -282,7 +437,6 @@ internal class BrowserTabs(
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             if (current === this) {
-                media.cancel()
                 if (!paused) activity.showMessage("网页已关闭，请重新打开")
                 notify(network.summary("", false, false, 100, "网页已关闭，请重新打开"))
                 selectedPost = PostLink.parse(document.destination)
@@ -290,6 +444,7 @@ internal class BrowserTabs(
                 activity.leaveFullscreen()
             }
             if (pages[network] === this) pages.remove(network)
+            if (previous?.tab === this) previous = null
             pane.removeView(view)
             view.destroy()
             return true

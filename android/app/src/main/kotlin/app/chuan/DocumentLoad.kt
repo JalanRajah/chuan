@@ -9,13 +9,24 @@ internal class DocumentLoad(private val network: Network) {
     var destination = network.home
         private set
     private var pending: String? = null
+    private var requestedHome = false
+    var loginVisible = false
     val waitingForContent get() = pending != null && error.isEmpty()
+    val openingHome get() = waitingForContent && requestedHome
 
-    fun start(url: String) {
+    fun start(url: String, fromApp: Boolean = true) {
+        loginVisible = false
         pending = url.substringBefore('#')
+        requestedHome = fromApp && pending == network.home
         destination = network.publicDestination(url)
         progress = 1
         error = ""
+    }
+
+    fun pageStarted(url: String) {
+        // Chromium can start its own error page for the very URL that just failed.
+        // Only a fresh navigation (including an explicit retry) should clear that failure.
+        if (pending != url.substringBefore('#')) start(url, fromApp = false)
     }
 
     fun updateProgress(value: Int) {
@@ -30,19 +41,24 @@ internal class DocumentLoad(private val network: Network) {
     }
 
     fun visible(url: String, currentUrl: String?, finished: Boolean) {
-        if (error.isNotEmpty() || !matches(url, currentUrl) || network.site(url) == null) return
+        if (!matches(url, currentUrl) || network.site(url) == null) return
         pending = null
         if (finished) progress = 100
     }
 
     fun fail(message: String) {
+        loginVisible = false
         error = message
-        pending = null
         progress = 100
     }
 
     fun state(url: String, back: Boolean, forward: Boolean): PageState {
-        val state = network.summary(url, back, forward, progress, error)
-        return if (waitingForContent) state.copy(waitingForContent = true, post = null) else state
+        // WebView.url may be blank or still point at the previous page until the first commit.
+        val state = network.summary(pending ?: url, back, forward, progress, error)
+        if (waitingForContent) return state.copy(waitingForContent = true, post = null)
+        return if (loginVisible && network == Network.XIAOHONGSHU && error.isEmpty() &&
+            (state.layout == PageLayout.FEED || state.layout == PageLayout.DETAIL)) {
+            state.copy(loginVisible = true)
+        } else state
     }
 }

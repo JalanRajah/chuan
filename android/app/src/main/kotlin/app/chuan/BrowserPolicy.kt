@@ -5,6 +5,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal class BrowserError(message: String) : Exception(message)
 
+/** Keep WebView and its actual engine version. Omit the phone model and mobile layout tokens. */
+internal fun String.forDesktopLayout(): String =
+    replace(Regex("""\(Linux; Android [^)]*\)"""), "(Linux; wv)").replace(" Mobile ", " ")
+
 // Keep WebView navigation stricter than bookmark import. Imported aliases are canonicalized first.
 internal fun secure(raw: String): HttpUrl? {
     if (!raw.startsWith("https://", ignoreCase = true) || raw.length > 4096 ||
@@ -14,12 +18,16 @@ internal fun secure(raw: String): HttpUrl? {
     }
 }
 
-internal fun Network.site(raw: String) = secure(raw)?.takeIf {
-    it.host == domain || it.host == "www.$domain" ||
-        it.host == when (this) {
-            Network.INSTAGRAM -> "m.instagram.com"
-            Network.X -> "mobile.x.com"
-        }
+internal fun Network.site(raw: String) = secure(raw)?.takeIf { it.host in webHosts }
+
+internal const val INSTAGRAM_LANDING = "https://www.instagram.com/"
+
+/** Only the ordinary sign-in redirect for Reels. Leave other return targets and verification flows alone. */
+internal fun HttpUrl.isReelsLogin(): Boolean {
+    if (host != "www.instagram.com" || encodedPath != "/accounts/login/" || fragment != null ||
+        querySize != 1) return false
+    val target = queryParameter("next")?.removeSuffix("?__coig_login=1") ?: return false
+    return target == Network.INSTAGRAM.home || target == "/reels/"
 }
 
 /** Never forward a login URL, query string or challenge token to another application. */
@@ -30,7 +38,7 @@ internal fun Network.publicDestination(raw: String): String =
 internal fun Network.emptyResponseError(status: Int, headers: Map<String, String>?): String? {
     val length = headers?.entries?.firstOrNull { it.key.equals("Content-Length", ignoreCase = true) }
         ?.value?.trim()?.toLongOrNull()
-    if (status == 429) return "$title 限制了访问频率，请稍后重试"
+    if (status == 429) return "$title 限制了访问频率（429），请稍后重试"
     if (status < 400 || length != 0L) return null
     return when (status) {
         401 -> "$title 需要登录（401）"
@@ -57,6 +65,7 @@ internal fun Network.summary(
         canForward = forward,
         progress = progress.coerceIn(0, 100),
         error = error.ifBlank { null },
-        post = post
+        post = post,
+        layout = location?.let { readerLayout(it.encodedPath) } ?: PageLayout.SAFE
     )
 }

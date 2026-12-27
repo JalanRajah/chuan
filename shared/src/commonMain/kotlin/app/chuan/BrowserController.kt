@@ -3,9 +3,13 @@ package app.chuan
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+
+/** Only dedicated video surfaces draw beneath the system bars. */
+enum class PageLayout { SAFE, FEED, DETAIL, VIDEO }
 
 data class PageState(
     val network: Network,
@@ -15,7 +19,9 @@ data class PageState(
     val progress: Int = 0,
     val error: String? = null,
     val post: PostLink? = null,
-    val waitingForContent: Boolean = false
+    val waitingForContent: Boolean = false,
+    val layout: PageLayout = PageLayout.SAFE,
+    val loginVisible: Boolean = false
 )
 
 enum class Navigation { BACK, FORWARD, RELOAD, HOME, OPEN_EXTERNAL }
@@ -29,7 +35,32 @@ interface WebSession {
     fun reset(network: Network)
 }
 
+data class LocalAccount(
+    val id: String,
+    val nickname: String,
+    val handle: String = "",
+    val unread: Int? = null,
+    val avatar: ImageBitmap? = null
+)
+
+data class AccountList(val active: String, val saved: List<LocalAccount>) {
+    val currentSaved get() = saved.any { it.id == active }
+}
+
+/** Local WebView profiles only. A null destination opens a separate sign-in session. */
+interface AccountSessions {
+    fun readAccounts(network: Network, update: (AccountList) -> Unit)
+    fun saveCurrent(network: Network, nickname: String): AccountList
+    fun switchAccount(network: Network, id: String?)
+}
+
 sealed interface Panel {
+    class Accounts(val network: Network) : Panel {
+        var choices by mutableStateOf<AccountList?>(null)
+            internal set
+        var naming by mutableStateOf(false)
+            internal set
+    }
     data object Menu : Panel
     data object Saved : Panel
     data object About : Panel
@@ -40,14 +71,19 @@ sealed interface Panel {
 /** All actions and page callbacks run on the UI thread. The UI never sees login URLs or cookies. */
 class BrowserController(
     private val web: WebSession,
-    private val store: BookmarkStore,
+    private val store: BookmarkStore?,
     private val scope: CoroutineScope,
     private val message: (String) -> Unit,
     networks: List<Network> = Network.entries
 ) {
+    // The reader runs without a local library or any of the full browser's tools.
+    val readingOnly = store == null
+    val supportsAccounts = readingOnly && web is AccountSessions
     val platforms = networks.toList().also { require(it.isNotEmpty() && it.distinct() == it) }
     var page by mutableStateOf(PageState(platforms.first()))
         private set
+    val layout get() = if (readingOnly && page.error == null) page.layout else PageLayout.SAFE
+    val edgeToEdge get() = layout == PageLayout.VIDEO
     var panel by mutableStateOf<Panel?>(null)
         private set
     var saved by mutableStateOf<List<SavedLink>>(emptyList())
@@ -62,9 +98,10 @@ class BrowserController(
         if (started) return
         started = true
         show(platforms.first())
+        val library = store ?: return
         scope.launch {
             try {
-                saved = store.load()
+                saved = library.load()
                 ready = true
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -86,18 +123,69 @@ class BrowserController(
 
     fun select(network: Network) {
         if (panel != null) return
+        // A tap on the first visible frame takes precedence over deferred startup.
+        if (!started && readingOnly) {
+            started = true
+            show(network)
+            return
+        }
         if (network == page.network) navigate(Navigation.HOME) else show(network)
     }
 
     fun navigate(action: Navigation) {
+        if (readingOnly && action == Navigation.OPEN_EXTERNAL) return
         display(null)
         web.navigate(action)
     }
 
     fun display(next: Panel?) {
-        if (busy) return
+        if (busy || next is Panel.Accounts || (readingOnly && next != null)) return
         if ((panel == null) != (next == null)) web.cover(next != null)
         panel = next
+    }
+
+    fun openAccounts() {
+        if (!supportsAccounts || panel != null) return
+        val picker = Panel.Accounts(page.network)
+        panel = picker
+        web.cover(true)
+        try {
+            (web as AccountSessions).readAccounts(picker.network) {
+                if (panel === picker && !picker.naming) picker.choices = it
+            }
+        } catch (_: Exception) {
+            dismiss()
+            message("无法读取本机账号")
+        }
+    }
+
+    fun nameAccount(show: Boolean) {
+        val picker = panel as? Panel.Accounts ?: return
+        if (picker.choices?.currentSaved == false) picker.naming = show
+    }
+
+    fun saveAccount(nickname: String) {
+        val picker = panel as? Panel.Accounts ?: return
+        if (!picker.naming || nickname.trim().length !in 1..32) return
+        try {
+            picker.choices = (web as AccountSessions).saveCurrent(picker.network, nickname.trim())
+            picker.naming = false
+        } catch (_: Exception) {
+            message("无法保存本机账号")
+        }
+    }
+
+    fun chooseAccount(id: String?) {
+        val picker = panel as? Panel.Accounts ?: return
+        val choices = picker.choices ?: return
+        if (picker.naming || picker.network != page.network) return
+        if (id == null && !choices.currentSaved || id != null && choices.saved.none { it.id == id }) return
+        try {
+            if (id != choices.active) (web as AccountSessions).switchAccount(picker.network, id)
+            dismiss()
+        } catch (_: Exception) {
+            message("无法切换账号，请稍后重试")
+        }
     }
 
     fun dismiss() {
@@ -106,14 +194,19 @@ class BrowserController(
 
     fun back(): Boolean {
         if (panel == null) return web.back()
+        if ((panel as? Panel.Accounts)?.naming == true) {
+            nameAccount(false)
+            return true
+        }
         dismiss()
         return true
     }
 
     fun share(text: String) {
+        if (readingOnly) return
         // Sharing opens a local editor. Loading the link requires an explicit user action.
         val post = PostLink.fromShare(text)
-        if (post == null) message("请分享 Instagram 或 X 的单条帖子链接")
+        if (post == null) message("请分享 Instagram、X、小红书或抖音的单条帖子链接")
         display(Panel.Editor(post))
     }
 
@@ -137,21 +230,22 @@ class BrowserController(
     }
 
     fun save(record: SavedLink) = change("已保存到本机") {
-        store.put(record)
+        put(record)
         saved = listOf(record) + saved.filterNot { it.link == record.link }
     }
 
     fun remove(link: PostLink) = change("已删除收藏") {
-        store.remove(link)
+        remove(link)
         saved = saved.filterNot { it.link == link }
     }
 
-    private fun change(success: String, action: suspend () -> Unit) {
+    private fun change(success: String, action: suspend BookmarkStore.() -> Unit) {
+        val library = store ?: return
         if (!ready || busy) return
         busy = true
         scope.launch {
             try {
-                action()
+                library.action()
                 busy = false
                 dismiss()
                 message(success)

@@ -40,6 +40,64 @@ class BrowserTest {
     private val shelf = FakeLibrary()
     private val post = PostLink.parse("https://x.com/name/status/0746464564")!!
 
+    @Test fun earlySelectionWinsOverDeferredStartupWithoutLoadingAnExtraSite() = runTest {
+        val browser = BrowserController(web, null, this, { fail(it) })
+        browser.select(x)
+        browser.start()
+        assertEquals(listOf(x), web.visits.map { it.first })
+        assertEquals(x, browser.page.network)
+        assertTrue(web.commands.isEmpty())
+        browser.select(x)
+        assertEquals(listOf(Navigation.HOME), web.commands)
+    }
+
+    @Test fun closingAndReopeningThePickerIgnoresAnEarlierAvatarUpdate() = runTest {
+        val reads = mutableListOf<(AccountList) -> Unit>()
+        val session = object : WebSession by web, AccountSessions {
+            override fun readAccounts(network: Network, update: (AccountList) -> Unit) { reads += update }
+            override fun saveCurrent(network: Network, nickname: String): AccountList = fail("Unexpected save")
+            override fun switchAccount(network: Network, id: String?) = fail("Unexpected switch")
+        }
+        val browser = BrowserController(session, null, this, { fail(it) })
+        browser.start()
+        browser.openAccounts()
+        browser.dismiss()
+        browser.select(x)
+        browser.openAccounts()
+        val current = AccountList("current", listOf(LocalAccount("current", "X")))
+        reads.last()(current)
+        reads.first()(AccountList("old", listOf(LocalAccount("old", "Instagram"))))
+        assertEquals(current, (browser.panel as Panel.Accounts).choices)
+    }
+
+    @Test fun readerKeepsViewingAndHistoryWithoutOpeningToolsOrModifyingData() = runTest {
+        val browser = BrowserController(web, null, this, { fail(it) })
+        browser.start()
+        assertTrue(browser.readingOnly)
+        browser.share(post.url)
+        browser.display(Panel.Menu)
+        browser.display(Panel.Saved)
+        browser.display(Panel.Reset(ig))
+        browser.confirmReset()
+        browser.save(SavedLink(post))
+        browser.remove(post)
+        browser.navigate(Navigation.OPEN_EXTERNAL)
+        assertNull(browser.panel)
+        assertFalse(browser.ready)
+        assertTrue(web.coverChanges.isEmpty())
+        assertTrue(web.commands.isEmpty())
+        assertTrue(web.resets.isEmpty())
+        browser.select(x)
+        browser.select(x)
+        browser.select(Network.XIAOHONGSHU)
+        browser.select(Network.DOUYIN)
+        browser.navigate(Navigation.RELOAD)
+        assertEquals(Network.entries, web.visits.map { it.first })
+        assertEquals(listOf(Navigation.HOME, Navigation.RELOAD), web.commands)
+        web.history = 1
+        assertTrue(browser.back())
+    }
+
     @Test fun defaultOpensOnlyInstagramWithoutWaitingForRoom() = runTest {
         val browser = BrowserController(web, shelf, this, {})
         browser.start()
@@ -167,6 +225,63 @@ class BrowserTest {
             assertNull(PostLink.fromShare(it), it)
         }
         assertFailsWith<IllegalArgumentException> { SavedLink(post, title = "a".repeat(81)) }
+    }
+
+    @Test fun rednoteAndXiaohongshuNotesStayOnTheirOriginalDomainAndDropShareParameters() {
+        val id = "6710a0b1000000001b123abc"
+        for (host in listOf("rednote.com", "xiaohongshu.com")) {
+            val canonical = "https://www.$host/explore/$id"
+            val note = PostLink.fromShare("分享笔记 https://$host/discovery/item/$id?xsec_token=private#comment")
+            assertEquals(Network.XIAOHONGSHU, note?.network)
+            assertEquals(canonical, note?.url)
+            assertEquals(note, PostLink.parse("https://www.$host/user/profile/$id/$id/"))
+            assertEquals(note, PostLink.parse(canonical))
+            for (invalid in listOf("https://$host/user/profile/$id", "https://$host/explore",
+                "https://$host/explore/fake", "https://$host.ex.org/explore/$id", "https://other@$host/explore/$id",
+                "http://$host/explore/$id", "https://$host/explore/$id/add", "https://$host/login?next=$canonical")) {
+                assertNull(PostLink.parse(invalid), invalid)
+            }
+        }
+    }
+
+    @Test fun rednoteIsThirdAndDoesNotLoadUntilSelectedOrOpened() = runTest {
+        val browser = BrowserController(web, shelf, this, {})
+        val red = Network.XIAOHONGSHU
+        assertEquals(red, browser.platforms[2])
+        browser.start()
+        browser.share("来自小红书 https://www.rednote.com/explore/6710a0b1000000001b123abc?xsec_token=private")
+        val note = requireNotNull((browser.panel as Panel.Editor).link)
+        assertEquals(listOf(ig), web.visits.map { it.first })
+        browser.open(note)
+        assertEquals(red to note, web.visits.last())
+        browser.select(red)
+        assertEquals(listOf(Navigation.HOME), web.commands)
+        browser.display(Panel.Reset(red))
+        browser.confirmReset()
+        assertEquals(listOf(red), web.resets)
+    }
+
+    @Test fun douyinIsFourthAndItsLinksKeepOnlyTheOfficialPostPath() = runTest {
+        val browser = BrowserController(web, null, this, { fail(it) })
+        val dy = Network.DOUYIN
+        assertEquals(listOf(ig, x, Network.XIAOHONGSHU, dy), browser.platforms)
+        assertEquals(browser.platforms.size, browser.platforms.map { it.id }.distinct().size)
+        browser.start()
+        assertEquals(listOf(ig), web.visits.map { it.first })
+        browser.select(dy)
+        browser.select(dy)
+        assertEquals(listOf(ig, dy), web.visits.map { it.first })
+        assertEquals(listOf(Navigation.HOME), web.commands)
+        for (kind in listOf("video", "note")) {
+            val path = "$kind/7345678912345678901"
+            val post = PostLink.parse("https://douyin.com/$path/?from=private#detail")
+            assertEquals(dy, post?.network)
+            assertEquals("https://www.douyin.com/$path", post?.url)
+        }
+        assertNull(PostLink.parse(dy.home))
+        assertNull(PostLink.parse("https://v.douyin.com/short/"))
+        assertNull(PostLink.parse("https://www.douyin.com/user/123"))
+        assertNull(PostLink.parse("https://www.douyin.com.evil.test/video/123"))
     }
 
     @Test fun dragsLandOnNearestTabAtBothEdges() {

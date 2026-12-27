@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 
 @Composable
 internal fun PlatformIcon(network: Network, modifier: Modifier, selectedInk: Color? = null) {
@@ -56,6 +57,61 @@ internal fun PlatformIcon(network: Network, modifier: Modifier, selectedInk: Col
                     }
                     scale(if (selectedInk == null) .75f else 1f, pivot = Offset(12f, 12f)) {
                         drawPath(mark, selectedInk ?: Color.White)
+                    }
+                }
+                Network.XIAOHONGSHU -> {
+                    if (selectedInk == null) {
+                        drawRoundRect(Color(0xFFFF2442), size = Size(24f, 24f), cornerRadius = CornerRadius(5.8f))
+                    }
+                    // Fixed strokes keep the wordmark readable even without a Chinese system font.
+                    val mark = Path().apply {
+                        // 小
+                        moveTo(2.5f, 10.1f); lineTo(1.6f, 13.9f)
+                        moveTo(4.45f, 8.5f); lineTo(4.45f, 14.6f)
+                        quadraticTo(4.45f, 15.5f, 3.45f, 15.5f)
+                        moveTo(6.4f, 10.1f); lineTo(7.2f, 13.9f)
+                        // 红
+                        moveTo(10f, 8.5f); lineTo(8.4f, 11f); lineTo(10.6f, 10.8f)
+                        lineTo(8.6f, 13.3f); lineTo(10.45f, 13.1f)
+                        moveTo(8.5f, 15.5f); lineTo(10.4f, 15.2f)
+                        moveTo(11.95f, 9.3f); lineTo(14.8f, 9.3f)
+                        moveTo(13.4f, 9.4f); lineTo(13.4f, 15.1f)
+                        moveTo(11.55f, 15.25f); lineTo(15.15f, 15.25f)
+                        // 书
+                        moveTo(16.8f, 9.8f); lineTo(19.75f, 9.8f)
+                        quadraticTo(20.6f, 9.8f, 20.6f, 10.6f); lineTo(20.6f, 12.2f)
+                        moveTo(16.35f, 12.25f); lineTo(21.5f, 12.25f)
+                        quadraticTo(22.35f, 12.25f, 22.35f, 13.1f); lineTo(22.35f, 14.5f)
+                        quadraticTo(22.35f, 15.3f, 21.35f, 15.3f); lineTo(20.9f, 15.3f)
+                        moveTo(18.35f, 8.5f); lineTo(18.35f, 15.6f)
+                    }
+                    val ink = selectedInk ?: Color.White
+                    drawPath(mark, ink, style = Stroke(1.28f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawCircle(ink, .72f, Offset(22.2f, 9.35f))
+                }
+                Network.DOUYIN -> {
+                    val note = Path().apply {
+                        moveTo(12.6f, 2f); lineTo(16.2f, 2f)
+                        cubicTo(16.4f, 5.1f, 18.6f, 7.3f, 21.6f, 7.5f)
+                        lineTo(21.6f, 11.1f)
+                        quadraticTo(18.6f, 11f, 16.2f, 9.3f)
+                        lineTo(16.2f, 15.8f)
+                        cubicTo(16.2f, 19.5f, 13.4f, 22.2f, 9.7f, 22.2f)
+                        cubicTo(6.1f, 22.2f, 3.2f, 19.4f, 3.2f, 15.8f)
+                        cubicTo(3.2f, 11.7f, 6.8f, 8.7f, 10.8f, 9.4f)
+                        lineTo(10.8f, 13.1f)
+                        cubicTo(8.8f, 12.4f, 6.8f, 13.7f, 6.8f, 15.8f)
+                        cubicTo(6.8f, 19.6f, 12.6f, 19.6f, 12.6f, 15.8f)
+                        close()
+                    }
+                    if (selectedInk != null) drawPath(note, selectedInk)
+                    else {
+                        drawRoundRect(Color(0xFF161823), size = Size(24f, 24f), cornerRadius = CornerRadius(5.8f))
+                        scale(.78f, pivot = Offset(12f, 12f)) {
+                            translate(-1.2f, -.9f) { drawPath(note, Color(0xFF25F4EE)) }
+                            translate(1.2f, .9f) { drawPath(note, Color(0xFFFE2C55)) }
+                            drawPath(note, Color.White)
+                        }
                     }
                 }
             }

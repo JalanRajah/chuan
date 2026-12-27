@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chuan · XHS masonry regression</title>
+<style>
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; }
+  .feeds-page { padding: 0 12px 80px; }
+  .feeds-container { position: relative; }
+  .note-item { position: absolute; }
+  .cover { display: block; overflow: hidden; }
+  .cover img { width: 100%; height: 100%; object-fit: cover; }
+</style>
+<body>
+<pre id="result">Running…</pre>
+<div class="feeds-page"></div>
+<script src="../../main/assets/xhs-feed.js"></script>
+<script>
+  // Standalone, no remote posts or login required.
+  const feed = installXhsFeed()
+  const style = document.createElement('style')
+  style.textContent = feed.css
+  document.head.append(style)
+  const nextLayout = () => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  const page = document.querySelector('.feeds-page')
+  const root = document.createElement('div')
+  root.className = 'feeds-container'
+  root.style.cssText = 'width:380px;height:100px'
+  function post(width, height, title) {
+    const note = document.createElement('section')
+    note.className = 'note-item'
+    note.dataset.width = 3
+    note.dataset.height = 4
+    note.style.cssText = 'width:180px;transform:translate(190px,100px)'
+    note.innerHTML = `<div><a class="cover" style="width:180px;height:240px"><img></a>
+      <div class="footer"><a class="title"></a>
+      <div class="author-wrapper"><span class="author">Author</span>
+        <span class="like-wrapper"><span class="count">12</span></span>
+      </div></div></div>`
+    if (title) note.querySelector('.title').textContent = title
+    else note.querySelector('.title').remove()
+    const img = note.querySelector('img')
+    if (width) img.src = cover(width, height)
+    root.append(note)
+    return note
+  }
+  function cover(width, height) {
+    return 'data:image/svg+xml,' + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '"><rect width="100%" height="100%" fill="#dae1ec"/></svg>')
+  }
+  let checks = 0
+  function check(ok, description) {
+    if (!ok) throw new Error(description)
+    checks++
+  }
+
+  function layout() {
+    const bounds = root.getBoundingClientRect()
+    const ends = [bounds.top, bounds.top]
+    const width = (bounds.width - 4) / 2
+    for (const note of root.children) {
+      const r = note.getBoundingClientRect()
+      const col = ends[0] <= ends[1] ? 0 : 1
+      check(Math.abs(r.width - width) < 1 && Math.abs(r.left - bounds.left - col * (width + 4)) < 1,
+        'Use two equal columns and pick the shorter one')
+      check(Math.abs(r.top - ends[col]) < 1, 'No overlap or blank row')
+      ends[col] = r.bottom + 4
+      const img = note.querySelector('img')
+      const ratio = img.naturalWidth ? img.naturalHeight / img.naturalWidth : 4 / 3
+      check(Math.abs(img.offsetHeight - width * ratio) < 1, 'Use the full cover ratio')
+    }
+    check(bounds.bottom >= Math.max(...ends) - 1, 'Leave room for the last note')
+  }
+
+  async function test() {
+    feed.setEnabled(true)
+    page.append(root)
+    const first = post(3, 4, 'Two lines '.repeat(20))
+    const second = post(3, 4, 'Short')
+    const third = post(0, 0, 'Waiting for an image')
+    post(16, 9, '')
+    await nextLayout()
+    layout()
+    check(first.offsetHeight > second.offsetHeight, 'Do not reserve two lines for short titles')
+    check(third.getBoundingClientRect().left > first.getBoundingClientRect().left,
+      'Place the third card immediately below the shorter title')
+    third.querySelector('img').src = cover(640, 1138)
+    first.querySelector('.title').textContent = 'Updated'
+    await nextLayout()
+    layout()
+    page.style.width = '296px'
+    const fifth = post(1, 1, 'Square')
+    await nextLayout()
+    layout()
+    for (const [index, note] of Array.from(root.children).entries()) note.dataset.index = index
+    await nextLayout()
+    const y = third.getBoundingClientRect().top
+    root.style.height = '4000px'
+    first.remove()
+    second.remove()
+    post(3, 2, 'Appended').dataset.index = 5
+    await nextLayout()
+    check(Math.abs(third.getBoundingClientRect().top - y) < 1, 'Keep position as earlier notes recycle')
+    check(root.offsetHeight >= 4000, 'Keep the scroll range reserved by the virtual list')
+    root.style.height = '100px'
+    root.prepend(first, second)
+    await nextLayout()
+    layout()
+    check(root.children[4] === fifth, 'Keep original note nodes and order')
+    const hidden = post(1, 1, 'Hidden')
+    hidden.style.display = 'none'
+    const last = post(2, 3, 'Last')
+    await nextLayout()
+    check(last.getBoundingClientRect().top > fifth.getBoundingClientRect().top,
+      'A hidden note must not block layout of later cards')
+    window.scrollTo(0, document.documentElement.scrollHeight)
+    await nextLayout()
+    const bottom = Math.max(...Array.from(root.children, n => n.getBoundingClientRect().bottom))
+    check(bottom <= innerHeight - 79, 'Last card can scroll above the dock')
+    feed.setEnabled(false)
+    check(!root.hasAttribute('data-chuan-feed') && !first.style.getPropertyValue('--chuan-place'),
+      'Release all layout overrides')
+    return checks + ' passed'
+  }
+  test().then(value => { document.querySelector('#result').textContent = value })
+    .catch(error => { document.querySelector('#result').textContent = 'Failed: ' + error.message })
+</script>
+</body>
+</html>

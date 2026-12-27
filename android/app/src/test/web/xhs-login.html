@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chuan · XHS login regression</title>
+<style>
+  .xhs-third-party-card {
+    position: relative; box-sizing: border-box; padding: 40px 24px 28px;
+    display: flex; flex-direction: column; overflow: auto; transition: height .3s;
+  }
+  .xhs-third-party-content { flex: none; }
+  .xhs-third-party-actions { display: grid; gap: 10px; padding-top: 72px; }
+  .xhs-third-party-actions button { height: 42px; }
+  .xhs-third-party-footer { margin-top: 20px; line-height: 20px; }
+</style>
+<body>
+<pre id="result">Running…</pre>
+<div><div class="xhs-overseas-login-host"></div></div>
+<script src="../../main/assets/xhs-login.js"></script>
+<script>
+  // Standalone offline fixture. No requests, credentials or provider SDKs.
+  const host = document.querySelector('.xhs-overseas-login-host')
+  const shade = []
+  const login = installXhsLogin(visible => shade.push(visible))
+  const style = document.createElement('style')
+  style.textContent = login.css
+  document.head.append(style)
+  const find = selector => document.querySelector(selector)
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+  let checks = 0, sent = 0, opened = 0
+  function check(value, message) {
+    if (!value) throw new Error(message)
+    checks++
+  }
+  function promptCard() {
+    host.innerHTML = `<div class="xhs-third-party-modal">
+      <section class="xhs-third-party-card" style="height:294px;max-height:294px">
+        <div class="xhs-third-party-content"><div class="xhs-third-party-actions">
+          <button class="provider">Provider</button>
+          <button>Other provider</button>
+          <button class="xhs-third-party-login-button"><span class="xhs-third-party-phone-logo"></span></button>
+        </div><div class="xhs-third-party-footer">Terms<br>Privacy</div></div>
+      </section>
+    </div>`
+    find('.provider').onclick = () => sent++
+    find('.xhs-third-party-login-button').onclick = phone
+  }
+  function phone() {
+    opened++
+    host.innerHTML = `<div class="xhs-adaptive-login-modal">
+      <div class="xhs-login-secondary-card"><button class="xhs-third-party-back">Back</button>
+        <div class="xhs-login-tabs"><button aria-selected="true">Phone</button></div>
+        <form><label class="phone"><div class="country-code-select"><span class="selected-code">+61</span></div>
+          <input type="tel"></label>
+          <button>Send code</button></form>
+      </div></div>`
+    find('form').onsubmit = e => { e.preventDefault(); sent++ }
+    find('.xhs-third-party-back').onclick = promptCard
+    find('.country-code-select').onclick = () => {
+      const menu = document.createElement('div')
+      menu.className = 'dropdown-container'
+      document.body.append(menu)
+      setTimeout(() => {
+        menu.innerHTML = `<div class="country-list">${['+1', '+886', '+86'].map(code =>
+          '<div class="country-item"><span class="country-dial-code">' + code + '</span></div>').join('')}</div>`
+        menu.onclick = e => {
+          find('.selected-code').textContent = e.target.textContent
+          menu.remove()
+        }
+      }, 35)
+    }
+  }
+  function checkFit() {
+    const card = find('.xhs-third-party-card')
+    const footer = find('.xhs-third-party-footer')
+    const room = innerHeight - 32
+    check(card.offsetHeight <= room + 1, 'Respect the viewport on short screens')
+    if (card.scrollHeight <= room) {
+      check(card.clientHeight >= card.scrollHeight - 1, 'Discard the stale height on the login face')
+    } else {
+      check(getComputedStyle(card).overflowY === 'auto', 'Allow scrolling within a short viewport')
+      card.scrollTop = card.scrollHeight
+    }
+    check(footer.getBoundingClientRect().bottom <= card.getBoundingClientRect().bottom, 'Show the entire agreement')
+  }
+  async function run() {
+    login.setEnabled(true)
+    promptCard()
+    await wait(10)
+    const panel = () => find('[data-chuan-login]')?.dataset.chuanLogin
+    check(panel() === 'choose' && !find('.provider').getClientRects().length, 'Only the chooser should be visible')
+    find('.chuan-versions button:last-child').click()
+    await wait(400)
+    check(panel() === 'international' && find('.provider').getClientRects().length, 'Reveal official choices')
+    checkFit()
+    find('.xhs-third-party-footer').append(document.createElement('br'), 'Another line')
+    checkFit()
+    find('.xhs-third-party-login-button').click()
+    await wait(100)
+    check(find('.selected-code').textContent === '+61', 'Preserve the site default on the international path')
+    find('.xhs-third-party-back').click()
+    await wait(240)
+    check(panel() === 'international', 'Return one level')
+    checkFit()
+    find('.chuan-versions-back').click()
+    await wait(400)
+    check(panel() === 'choose', 'Return to the chooser')
+    const mainland = find('.chuan-versions button:first-child')
+    mainland.click()
+    mainland.click()
+    await wait(420)
+    check(opened === 2 && find('.selected-code').textContent === '+86', 'Single navigation and exact delayed +86 selection')
+    find('input').focus()
+    check(document.activeElement === find('.xhs-login-tabs button'), 'Keep the method visible on autofocus')
+    find('input').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    find('input').focus()
+    check(document.activeElement === find('input'), 'Respect explicit focus')
+    find('.xhs-third-party-back').click()
+    await wait(240)
+    check(panel() === 'choose', 'Return directly to the chooser from mainland')
+    find('.chuan-versions button:first-child').click()
+    await wait(420)
+    find('.xhs-third-party-back').click()
+    await wait(240)
+    check(opened === 3 && panel() === 'choose', 'Reopen the same provider')
+    check(shade.join() === 'true', 'Keep a single shade while flipping and changing login method')
+    host.replaceChildren()
+    await wait(10)
+    check(shade.join() === 'true,false', 'Clear the shade on close')
+    promptCard()
+    await wait(10)
+    check(shade.join() === 'true,false,true', 'Dim the next prompt')
+    login.setEnabled(false)
+    check(shade.join() === 'true,false,true,false', 'Clear the shade when leaving a reading route')
+    check(!find('.chuan-versions') && find('.provider').getClientRects().length, 'Restore original card')
+    find('.xhs-third-party-phone-logo').remove()
+    login.setEnabled(true)
+    await wait(10)
+    check(!panel() && sent === 0, 'Unknown layout stays untouched. Never send or sign in')
+    return checks + ' passed'
+  }
+  run().then(value => { find('#result').textContent = value })
+    .catch(error => { find('#result').textContent = 'Failed: ' + error.message })
+</script>
+</body>
+</html>

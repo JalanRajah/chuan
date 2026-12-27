@@ -33,7 +33,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal val GlassBarHeight = 48.dp
-private val tabWidth = 52.dp
+internal val tabWidth = 52.dp
 
 // The lens position is expressed in tabs. Only the final placement depends on pixel density.
 internal fun dragPosition(x: Float, width: Float, count: Int, rtl: Boolean): Float =
@@ -47,8 +47,9 @@ internal fun GlassTabBar(
     networks: List<Network>,
     selected: Network,
     select: (Network) -> Unit,
-    openMenu: () -> Unit,
-    modifier: Modifier = Modifier
+    openMenu: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    longPressLabel: String = "功能菜单"
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val active = networks.indexOf(selected)
@@ -135,7 +136,7 @@ internal fun GlassTabBar(
                         }
                         .combinedClickable(
                             interactionSource = sources[index], indication = null, role = Role.Tab,
-                            onLongClickLabel = if (chosen) "功能菜单" else null,
+                            onLongClickLabel = if (chosen && openMenu != null) longPressLabel else null,
                             onLongClick = if (chosen) openMenu else null,
                             onClick = { select(site) }
                         ),

@@ -3,6 +3,9 @@
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <application android:label="Chuan Preview" tools:replace="android:label">
         <activity android:name=".BrowserActivity" tools:node="remove" />
+        <activity android:name=".AccountPreviewActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".PreviewActivity" android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden">
             <intent-filter>

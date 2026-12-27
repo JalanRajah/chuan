@@ -1,10 +1,7 @@
 package app.chuan
 
-import android.app.AlertDialog
-import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
-import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.webkit.WebChromeClient
@@ -12,13 +9,18 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
+import kotlin.math.roundToInt
 
-/** Compose owns layout. Only the two websites run in WebViews, without a script bridge. */
+/** Compose owns layout. Each website runs in its own WebView without a JavaScript interface. */
 class BrowserActivity : ComponentActivity() {
     private lateinit var stack: FrameLayout
     private lateinit var tabs: BrowserTabs
@@ -29,28 +31,44 @@ class BrowserActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         stack = FrameLayout(this)
-        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        WindowCompat.getInsetsController(window, stack).apply {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
-        }
+        // Install the window decor before Android 15 looks up its insets controller.
+        setContentView(stack)
         val pane = FrameLayout(this)
         tabs = BrowserTabs(this, pane) { controller.receive(it) }
-        controller = BrowserController(tabs, RoomBookmarks(Library.get(this).records()), lifecycleScope, ::showMessage)
+        // WebView can report a zero CSS safe area even when the system gesture bar is visible.
+        ViewCompat.setOnApplyWindowInsetsListener(stack) { _, insets ->
+            val bars = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            val safe = insets.getInsets(bars)
+            val density = resources.displayMetrics.density
+            tabs.setInsets(ReaderInsets((safe.top / density).roundToInt(), (safe.bottom / density).roundToInt()))
+            insets
+        }
+        controller = BrowserController(tabs, null, lifecycleScope, ::showMessage)
         stack.addView(ComposeView(this).apply {
             setContent {
+                // White system icons stay readable over the reader's shaded edges.
+                val night = LocalConfiguration.current.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                val darkIcons = !controller.edgeToEdge && night != Configuration.UI_MODE_NIGHT_YES
+                LaunchedEffect(darkIcons) {
+                    WindowCompat.getInsetsController(window, stack).apply {
+                        isAppearanceLightStatusBars = darkIcons
+                        isAppearanceLightNavigationBars = darkIcons
+                    }
+                }
                 BrowserScreen(controller) { size ->
                     AndroidView(factory = { pane }, modifier = size)
                 }
             }
         })
-        setContentView(stack)
         onBackPressedDispatcher.addCallback(this) {
             if (fullscreen != null) leaveFullscreen()
             else if (!controller.back()) finish()
         }
-        controller.start()
-        readShare(intent)
+        // Queue the first WebView after the dock's first draw. Some providers
+        // synchronously require the UI thread even for their capability checks.
+        stack.doOnPreDraw {
+            stack.post { if (!isFinishing && !isDestroyed) controller.start() }
+        }
     }
 
     internal fun enterFullscreen(custom: View, callback: WebChromeClient.CustomViewCallback) {
@@ -71,29 +89,6 @@ class BrowserActivity : ComponentActivity() {
 
     internal fun showMessage(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
-    internal fun offerExternal(uri: Uri) {
-        if (isFinishing || isDestroyed) return
-        AlertDialog.Builder(this).setTitle("使用外部应用打开？").setMessage(uri.host)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("继续") { _, _ ->
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
-                    .onFailure { showMessage("找不到可用的外部应用") }
-            }.show()
-    }
-
-    private fun readShare(input: Intent) {
-        if (input.action != Intent.ACTION_SEND || input.type != "text/plain") return
-        val shared = input.getCharSequenceExtra(Intent.EXTRA_TEXT)?.take(4096)?.toString().orEmpty()
-        setIntent(Intent(Intent.ACTION_MAIN))
-        if (shared.isNotBlank()) controller.share(shared)
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        leaveFullscreen()
-        readShare(intent)
-    }
-
     override fun onPause() {
         tabs.pause(true)
         super.onPause()
@@ -102,6 +97,16 @@ class BrowserActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         tabs.pause(false)
+    }
+
+    override fun onStop() {
+        tabs.releasePrevious()
+        super.onStop()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::tabs.isInitialized) tabs.trimMemory()
     }
 
     override fun onDestroy() {

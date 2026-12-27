@@ -9,6 +9,50 @@ class DocumentLoadTest {
     private val login = "https://www.instagram.com/accounts/login/?next=%2Freels%2F"
     private val reel = "https://www.instagram.com/reel/Video_123/"
 
+    @Test fun theLoginShadeBelongsOnlyToTheCurrentXhsReadingDocument() {
+        val red = DocumentLoad(Network.XIAOHONGSHU)
+        val feed = "https://www.rednote.com/explore"
+        val detail = "$feed/6710a0b1000000001b123abc"
+        fun dimmed(url: String) = red.state(url, false, false).loginVisible
+        red.start(feed)
+        red.loginVisible = true
+        assertFalse(dimmed(feed))
+        red.visible(feed, feed, finished = false)
+        assertTrue(dimmed(feed))
+        assertTrue(dimmed(detail))
+        assertFalse(dimmed("https://www.rednote.com/login"))
+        red.loginVisible = false
+        assertFalse(dimmed(detail))
+        red.loginVisible = true
+        red.start(feed)
+        red.visible(feed, feed, finished = true)
+        assertFalse(dimmed(feed))
+        red.loginVisible = true
+        red.fail("offline")
+        assertFalse(dimmed(feed))
+        load.loginVisible = true
+        assertFalse(load.state(reel, false, false).loginVisible)
+    }
+
+    @Test fun douyinStartsAtTheFinalViewportEvenWithAnEmptyOrStaleWebViewUrl() {
+        val dy = Network.DOUYIN
+        val document = DocumentLoad(dy)
+        val auth = "https://www.douyin.com/login"
+        document.start(dy.home)
+        for (lastUrl in listOf("", "about:blank", auth, dy.home)) {
+            val page = document.state(lastUrl, false, false)
+            assertTrue(page.waitingForContent)
+            assertEquals(PageLayout.VIDEO, page.layout)
+            assertNull(page.post)
+        }
+        document.visible(dy.home, dy.home, finished = false)
+        assertEquals(PageLayout.VIDEO, document.state(dy.home, false, false).layout)
+        document.pageStarted(auth)
+        assertEquals(PageLayout.SAFE, document.state(dy.home, false, false).layout)
+        document.visible(auth, auth, finished = true)
+        assertEquals(PageLayout.SAFE, document.state(auth, false, false).layout)
+    }
+
     @Test fun loginRedirectMayCommitBeforeAllResourcesFinish() {
         load.start(ig.home)
         load.updateProgress(100)

@@ -1,8 +1,8 @@
 # Chuan Browser
 
-Android 上的 Instagram 和 X 专用浏览器。默认启动时直接打开 [Instagram Reels](https://www.instagram.com/reels/)，另一项打开 [X 主页](https://x.com/home)。点按或水平拖动底栏切换网站。切回已打开的标签会复用原页面，再点当前图标则重新打开该平台的默认入口。
+Android 上的 Instagram、X、小红书和抖音专用浏览器。默认打开 [Instagram Reels](https://www.instagram.com/reels/)，底栏依次为 Instagram、[X 主页](https://x.com/home)、[小红书发现页](https://www.xiaohongshu.com/explore)和[抖音推荐页](https://www.douyin.com/?recommend=1)。点按或水平拖动底栏切换网站。切回已打开的标签会复用原页面，再点当前图标则重新打开该平台的默认入口。
 
-项目使用 Kotlin Multiplatform 和 Compose Multiplatform，目前只配置 Android 目标。浏览器的原生界面和业务逻辑使用 Kotlin。两个网站各自由系统 Android WebView 加载，登录、点赞、评论和视频播放由网页处理。
+项目使用 Kotlin Multiplatform 和 Compose Multiplatform，目前只配置 Android 目标。浏览器的原生界面和业务逻辑使用 Kotlin。每个平台各自由独立的系统 Android WebView 加载，登录验证和视频播放由平台网页处理。
 
 ## 在 Android 模拟器预览
 
@@ -13,7 +13,7 @@ Android 上的 Instagram 和 X 专用浏览器。默认启动时直接打开 [In
 
 **Chuan Preview** 直接打开[离线样例](preview/)，Instagram 使用本地短视频，X 使用静态图文。应用不申请联网权限，无需登录或安装 Node.js。构建时只会从 `preview/` 打包 `Chuan-Brand.html`。也可以[下载该文件](https://github.com/JalanRajah/chuan/raw/refs/heads/main/preview/Chuan-Brand.html)在浏览器里打开。
 
-**Chuan Browser** 直接打开真实网站，保留网页自己的操作按钮。长按当前选中的平台图标可打开浏览器菜单。两版都支持点按、横向拖动切换平台和上下拖动调整位置。选中的图标为蓝色，未选中的 Instagram 使用彩色渐变，X 使用黑底白标。浏览器版用 Compose 绘制透明底栏，透光与按压效果和离线样例中的 WebGL 透镜略有差异。
+**Chuan Browser** 以阅览模式打开真实网站。可滚动看帖、打开图文和播放视频，点按或横向拖动玻璃底栏切换平台，上下拖动可移动底栏。长按当前平台图标打开账号列表。本机收藏、系统分享导入和媒体上传暂时停用。
 
 ## 在电脑上构建
 
@@ -47,42 +47,52 @@ adb shell am start -n app.chuan.browser.preview/app.chuan.PreviewActivity
 
 Android 9 或更高版本可安装。浏览器版的登录会话隔离需要系统 WebView 支持 `MULTI_PROFILE`。不支持时会提示更新，应用不会退回共用会话。各平台可能限制内嵌浏览器登录或某些操作。暂未接入相机拍摄和跨站授权回调。
 
+## 切换本机账号
+
+- 长按选中的平台图标，在向上展开的列表里选择账号。再点当前账号、点列表外或按系统返回键可收起列表。弹层动效参考 [Liquid Glass Select](https://liquidglass.onemorethink.dev/docs/select)，由 Compose 绘制。
+- 原来的网页会话会保留。长按时如能从官网导航识别本人昵称，应用会在本机记住该账号。无法识别时，先在官网登录，再点「保存当前账号」设置本机昵称。手动保存只给网页会话命名，无法验证登录状态。
+- 点「添加账号」会为同一平台打开独立的网页会话。自行在官网登录后再次长按图标。中途切回已保存账号时，未完成的会话会保留，下次添加可继续。
+- 切回上一个账号时，应用会优先恢复已加载的帖子页面和浏览位置。全应用最多额外保留一个暂停且静音的网页。登录、验证、加载中和错误页面不参与复用。退到后台或收到内存回收通知时会释放备用网页，登录配置仍然保留。没有可复用页面时从平台首页加载。
+- 长按后先显示本机列表，头像在后台解码。应用在内存中最多复用 16 张缩略图，网页角标稍后更新。
+- 数字取自该账号上次长按时网页提供的消息角标，超过 99 显示「99+」，未提供显示「—」。不后台轮询。头像无法读取时使用渐变圆形图案。
+
 ## 浏览图文与视频
 
-- 首次打开 Reels 或 X 可能要求登录。请在官方网页完成登录或验证。Instagram 的登录跳转通常带有返回 Reels 的地址，若登录后停在其他页面，可再点 Instagram 图标。
-- 真实帖子、视频流、点赞以及评论控件由各平台的手机网页提供。显示内容取决于账号、网络和网页版本，手机网页的布局可能与原生客户端不同。
+- 登录、验证和欢迎页避开系统栏与玻璃底栏。输入法弹出时底栏暂时收起。
+- X 时间线和小红书发现页从状态栏下方开始，列表可以从玻璃底栏后面滚过。打开帖子详情时，网页为底栏留出空间，返回后恢复列表布局。
+- Instagram Reels 和抖音推荐视频延伸到屏幕上下边缘，保留系统时间、电量和手势条。抖音播放时只在底栏上方显示进度条，可点按或拖动跳转。
+- 首次打开 Reels 或 X 可能要求登录。若 Instagram 显示官网欢迎页，点「Log in（登录）」进入表单，在官方网页完成登录或验证。登录后若未自动进入 Reels，再点一次底栏的 Instagram 图标。遇到 429 时请稍后再试。
+- 小红书标签使用网页版「发现」入口。网站可能自动转到 [rednote](https://www.rednote.com/explore)，两个官网在同一标签内打开。为避免手机版只显示下载页，这个标签请求桌面网页并允许缩放。
+- 小红书发现页按两列瀑布流排列笔记。封面保留原比例，标题最多两行，下一张笔记排在较短的列下方。网页提供的作者和点赞数仅供查看。
+- 发现页和笔记详情出现 rednote 登录弹窗时，点左侧「小红书」进入官网手机号页并预选中国大陆 `+86`，点右侧「rednote」查看官网国际登录选项。左上角可返回重选，右上角关闭弹窗。实际站点、可用账号和扫码所需的应用由平台决定。若官网改版，请在原登录页手动选择区号。验证码、协议确认和登录均由用户在官网操作。
+- 抖音标签加载抖音官网的推荐流。上下滑动切换作品，网页端可播放的内容以平台当前提供的为准。抖音的浏览会话和其他平台相互独立。
+- 页面优先显示帖子。应用隐藏已识别的站点导航、搜索、发布及互动控件，保留媒体播放和必要的登录验证。站点改版或页面语言变化可能影响控件识别。
 - 具备独立标签静音能力时，允许网页自行控制视频起播，应用切入后台或切换平台会静音非活动页面。其他设备可能需要点按播放。网页发起全屏播放后可用系统返回键退出。
 - 主页面长时间没有显示时可以重试。若网站拒绝访问且没有返回页面，应用显示状态码。单张图片或视频资源请求失败不会替换整个页面。
-- 可在错误页或长按当前图标打开的菜单中选择「外部打开」。确认后由系统打开当前帖子的公开链接或平台默认入口。不会传递登录地址、查询参数或 Chuan 的登录状态。外部浏览器和平台客户端使用各自的会话。
-
-## 上传图片和视频
-
-1. 在 Instagram 或 X 手机网页中打开平台自己的发布界面，点添加图片或视频。
-2. 在 Android 系统照片选择器中选取已有的媒体。设备不支持照片选择器时会打开系统文件选择器。是否允许多选及可接受的媒体类型由网页决定。
-3. 确认选择后，当前网页即可读取所选媒体，可能立即开始上传。预览、编辑、格式与大小限制、发布及上传进度由平台网页处理。有些账号或移动网页可能没有视频发布入口。
-
-应用仅临时访问所选文件，不申请读取完整相册的权限，不在本机收藏中保存媒体副本。取消选择、切换平台或重新加载网页会放弃尚未交给网页的选择。已交给网站的文件由网站处理。
 
 ## 结构
 
 | 目录 | 职责 |
 | --- | --- |
 | [shared/src/commonMain](shared/src/commonMain/kotlin/app/chuan/) | 平台顺序、会话控制接口、帖子链接校验、收藏数据模型、Compose 界面和交互 |
-| [android/app/src/main](android/app/src/main/kotlin/app/chuan/) | 系统 WebView、独立配置文件、[媒体选择](android/app/src/main/kotlin/app/chuan/WebMediaPicker.kt)、全屏、系统分享、返回和 Room 持久化 |
+| [android/app/src/main](android/app/src/main/kotlin/app/chuan/) | 系统 WebView、独立配置文件、[阅览路径](android/app/src/main/kotlin/app/chuan/Reader.kt)、[页面显示规则](android/app/src/main/assets/reader.js)、全屏与返回 |
 | [android/app/src/preview](android/app/src/preview/) | 在独立的 WebView 中加载随包附带的离线样例 |
 | [shared/src/commonTest](shared/src/commonTest/kotlin/app/chuan/) | 共享行为和链接校验测试 |
 | [android/app/src/test](android/app/src/test/kotlin/app/chuan/) | WebView 导航、页面状态、标签静音、媒体选择、Room 读写及升级兼容性 |
 | [android/app/src/testDebug](android/app/src/testDebug/kotlin/app/chuan/) | Robolectric 上的 Compose 交互测试 |
 
-修改 [Network.kt](shared/src/commonMain/kotlin/app/chuan/Network.kt) 内的枚举顺序即可更改冷启动平台和底栏排列。每个网站首次打开时才创建 WebView。屏幕切换后，同一 Activity 中的页面、滚动位置和历史记录继续保留。进程重启后回到第一个网站，网站可能要求重新验证。
+修改 [Network.kt](shared/src/commonMain/kotlin/app/chuan/Network.kt) 内的枚举顺序即可更改冷启动平台和底栏排列。启动时优先显示底栏，每个网站首次打开时才创建 WebView。屏幕切换后，同一 Activity 中的页面、滚动位置和历史记录继续保留。进程重启后回到第一个网站，网站可能要求重新验证。
 
-[BrowserController](shared/src/commonMain/kotlin/app/chuan/BrowserController.kt) 通过 `WebSession` 调用宿主，借助 `BookmarkStore` 读写本机收藏。界面只接收域名、返回和前进状态、加载进度、错误提示和可收藏的规范链接。增加其他平台目标时，需要为其实现网页承载、存储和系统事件处理。
+[BrowserController](shared/src/commonMain/kotlin/app/chuan/BrowserController.kt) 通过 `WebSession` 调用宿主，当前阅览模式不连接 `BookmarkStore`。账号列表通过 `AccountSessions` 获取当前平台的展示资料，网页会话由 Android WebView 隔离和保存。
+
+[Reader.kt](android/app/src/main/kotlin/app/chuan/Reader.kt) 为每个平台声明欢迎页、信息流、详情和沉浸式视频的路径。Compose 和 [reader.js](android/app/src/main/assets/reader.js) 使用同一份规则。新增路径时，先按页面用途选择布局，只在对应平台内补充网页样式。登录、验证路径单独允许访问，不应用阅览样式。
 
 ## 隐私和升级
 
-- 网站通过 HTTPS 直接加载。Chuan 不会读取帖子正文、注入脚本或导出登录 Cookie。站外 HTTPS 链接由用户确认后交给外部应用。
-- 长按已选中的平台图标可打开菜单，使用网页导航、本机收藏和重置本站登录。重置仅影响当前站点在 Chuan 内的配置文件，不会清除收藏或另一个站点的登录。
-- 本机收藏支持链接导入、Android 文本分享、标题、标签与备注。导入时去除跟踪参数，只有主动选择打开原文才会访问该链接。
+- 长按当前图标时，[账号脚本](android/app/src/main/assets/account.js)仅在允许阅览的官网页面读取本人导航控件和消息角标。昵称、账号标识、可用的小头像和上次角标数字保存在应用私有目录。不会读取私信内容、登录表单或导出会话凭据。
+- 网页通过 HTTPS 直接加载。仅对已配置的官网顶层页面加载随包附带的阅览脚本，用于隐藏网页控件和限制导航。小红书标签只接受同站顶层网页的登录遮罩显示和关闭信号，使状态栏和底栏与弹窗背景同步。脚本不采集帖子正文、输入内容或 Cookie，不向网页暴露原生方法。
+- 页面限制用于减少误操作，平台仍可记录浏览或播放行为。平台要求登录时仍需通过官方验证。应用不会自动登录、发布内容或代为确认弹窗。
+- 旧版本的本机收藏和独立登录配置会保留。阅览模式不打开收藏数据库，不接收 Android 分享链接，不启动系统文件选择器或外部应用。
 - 浏览器版延续 `library.db` 的 v1 数据结构、应用 ID 和站点配置键。使用同一签名更新同一包名可以保留已有应用数据。遇到签名冲突请勿直接卸载，卸载会清除本机资料。数据库位于应用私有目录，未额外加密，请勿在备注中保存敏感凭证。
 
 ## 测试
@@ -93,6 +103,12 @@ Android 9 或更高版本可安装。浏览器版的登录会话隔离需要系�
 ./gradlew :shared:testDebugUnitTest :app:testDebugUnitTest :app:testPreviewUnitTest :app:lintBrowser :app:lintPreview
 ```
 
-自动化测试通过模拟会话和本地文件提供器覆盖交互，运行时无需真实账号。媒体测试覆盖系统选择器与网页文件回调之间的流程。真机上可在两个网站分别使用非敏感测试图片和短视频验证添加、取消后重选、预览及移除。在网页支持时还可验证多选。发布会影响真实账号。
+自动化测试覆盖四平台标签切换、阅览路径、登录跳转和错误重试。收藏和媒体选择组件保留独立的回归测试。手动验收时检查图文滚动、帖子详情、全屏播放、系统返回和平台切换，确认网页导航、编辑入口和功能菜单没有遮挡内容。
 
-真机验证时先冷启动打开 Instagram，登录后上滑浏览两条 Reels。切到 X 查看图文和视频，确认后台站点没有声音。再切回 Instagram 检查页面是否保留，重复点按图标检查能否返回 Reels。另需验证输入法、视频全屏与系统返回、断网重试、从外部分享帖子和覆盖安装。依赖的 Apache 2.0 许可文本随 APK 一起打包。
+在 Chrome 中打开 [小红书登录卡离线测试](android/app/src/test/web/xhs-login.html)，可检查翻转、返回层级、区号列表延迟加载和键盘焦点。此页面使用本地模拟弹窗，不连接平台或提交表单。
+
+[小红书瀑布流离线测试](android/app/src/test/web/xhs-feed.html)使用本地模拟笔记，检查封面比例、标题换行、宽度变化、滚动时卡片回收和底栏留白。
+
+安装 `preview` 后运行 `adb shell am start -n app.chuan.browser.preview/app.chuan.AccountPreviewActivity` 可离线试用账号列表。示例账号只存在于预览进程内，此入口不读取浏览器版的账号。
+
+依赖的 Apache 2.0 许可文本随 APK 一起打包。
