@@ -31,16 +31,24 @@ adb install -r app/build/outputs/apk/browser/app-browser.apk
 | local | `app.chuan.browser.local` | 另装一份独立的本机测试包 |
 | release | `app.chuan.browser.release` | 未签名发行构建，发布前需自行签名 |
 
-Android 9 或更高版本可安装。登录会话隔离需要系统 WebView 支持 `MULTI_PROFILE`。不支持时会提示更新，应用不会退回共用会话。各平台可能限制内嵌浏览器登录或某些操作。暂未接入相机、文件上传和跨站授权回调。
+Android 9 或更高版本可安装。登录会话隔离需要系统 WebView 支持 `MULTI_PROFILE`。不支持时会提示更新，应用不会退回共用会话。各平台可能限制内嵌浏览器登录或某些操作。暂未接入相机拍摄和跨站授权回调。
+
+## 上传图片和视频
+
+1. 在 Instagram 或 X 手机网页中打开平台自己的发布界面，点添加图片或视频。
+2. 在 Android 系统照片选择器中选取已有的媒体。设备不支持照片选择器时会打开系统文件选择器。是否允许多选及可接受的媒体类型由网页决定。
+3. 确认选择后，当前网页即可读取所选媒体，可能立即开始上传。预览、编辑、格式与大小限制、发布及上传进度由平台网页处理。有些账号或移动网页可能没有视频发布入口。
+
+应用仅临时访问所选文件，不申请读取完整相册的权限，不在本机收藏中保存媒体副本。取消选择、切换平台或重新加载网页会放弃尚未交给网页的选择。已交给网站的文件由网站处理。
 
 ## 结构
 
 | 目录 | 职责 |
 | --- | --- |
 | [shared/src/commonMain](shared/src/commonMain/kotlin/app/chuan/) | 平台顺序、会话控制接口、帖子链接校验、收藏数据模型、Compose 界面和交互 |
-| [android/app/src/main](android/app/src/main/kotlin/app/chuan/) | 系统 WebView、独立配置文件、全屏、系统分享、返回和 Room 持久化 |
+| [android/app/src/main](android/app/src/main/kotlin/app/chuan/) | 系统 WebView、独立配置文件、[媒体选择](android/app/src/main/kotlin/app/chuan/WebMediaPicker.kt)、全屏、系统分享、返回和 Room 持久化 |
 | [shared/src/commonTest](shared/src/commonTest/kotlin/app/chuan/) | 共享行为和链接校验测试 |
-| [android/app/src/test](android/app/src/test/kotlin/app/chuan/) | 导航安全边界、Room 读写及升级兼容性 |
+| [android/app/src/test](android/app/src/test/kotlin/app/chuan/) | 网页媒体选择与回调、导航安全边界、Room 读写及升级兼容性 |
 | [android/app/src/testDebug](android/app/src/testDebug/kotlin/app/chuan/) | Robolectric 上的 Compose 交互测试 |
 
 修改 [Network.kt](shared/src/commonMain/kotlin/app/chuan/Network.kt) 内的枚举顺序即可更改冷启动平台和底栏排列。每个网站首次打开时才创建 WebView。屏幕切换后，同一 Activity 中的页面、滚动位置和历史记录继续保留。进程重启后回到第一个网站，网站可能要求重新验证。
@@ -62,4 +70,6 @@ Android 9 或更高版本可安装。登录会话隔离需要系统 WebView 支�
 ./gradlew :shared:testDebugUnitTest :app:testDebugUnitTest :app:lintBrowser
 ```
 
-自动化测试通过模拟会话覆盖交互，运行时无需真实账号。真机建议验证网站登录、切换后滚动位置、输入法、视频全屏与系统返回、断网重试、从外部分享帖子和覆盖安装。依赖的 Apache 2.0 许可文本随 APK 一起打包。
+自动化测试通过模拟会话和本地文件提供器覆盖交互，运行时无需真实账号。媒体测试覆盖系统选择器与网页文件回调之间的流程。真机上可在两个网站分别使用非敏感测试图片和短视频验证添加、取消后重选、预览及移除。在网页支持时还可验证多选。发布会影响真实账号。
+
+其他真机验证项包括网站登录、切换后滚动位置、输入法、视频全屏与系统返回、断网重试、从外部分享帖子和覆盖安装。依赖的 Apache 2.0 许可文本随 APK 一起打包。

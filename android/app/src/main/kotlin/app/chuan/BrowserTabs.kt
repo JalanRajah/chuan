@@ -3,6 +3,7 @@ package app.chuan
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.core.net.toUri
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +21,7 @@ internal class BrowserTabs(
     private val notify: (PageState) -> Unit
 ) : WebSession {
     private val prefs = activity.getSharedPreferences("browser-profiles", Context.MODE_PRIVATE)
+    private val media = WebMediaPicker(activity, activity::showMessage)
     private val pages = mutableMapOf<Network, Tab>()
     private var current: Tab? = null
     private var paused = false
@@ -42,6 +44,7 @@ internal class BrowserTabs(
 
     override fun show(network: Network, post: PostLink?) {
         require(post == null || post.network == network)
+        media.cancel()
         selected = network
         try {
             if (!supportsProfiles) throw BrowserError("请更新 Android System WebView，以支持独立浏览会话")
@@ -65,10 +68,12 @@ internal class BrowserTabs(
     override fun cover(covered: Boolean) {
         if (this.covered == covered) return
         this.covered = covered
+        if (covered) media.cancel()
         current?.sync()
     }
 
     private fun hide() {
+        media.cancel()
         val old = current
         current = null
         old?.sync()
@@ -82,11 +87,13 @@ internal class BrowserTabs(
     override fun back(): Boolean {
         val tab = current ?: return false
         if (covered || !tab.view.canGoBack()) return false
+        media.cancel()
         tab.view.goBack()
         return true
     }
 
     override fun navigate(action: Navigation) {
+        media.cancel()
         val tab = current ?: return show(selected)
         val view = tab.view
         when (action) {
@@ -122,6 +129,7 @@ internal class BrowserTabs(
     }
 
     fun destroy() {
+        media.cancel()
         current = null
         pages.values.forEach { it.dispose() }
         pages.clear()
@@ -163,6 +171,22 @@ internal class BrowserTabs(
 
                 override fun onConsoleMessage(message: ConsoleMessage) = true
 
+                override fun onShowFileChooser(
+                    webView: WebView,
+                    filePathCallback: ValueCallback<Array<Uri>>,
+                    fileChooserParams: FileChooserParams
+                ): Boolean {
+                    if (webView !== view || paused || !canChooseMedia()) {
+                        filePathCallback.onReceiveValue(null)
+                    } else {
+                        media.open(fileChooserParams) { selected ->
+                            // The system picker may return while the activity is still paused.
+                            filePathCallback.onReceiveValue(selected?.takeIf { canChooseMedia() })
+                        }
+                    }
+                    return true
+                }
+
                 override fun onShowCustomView(custom: View, callback: CustomViewCallback) {
                     if (current === this@Tab && !covered && !paused) activity.enterFullscreen(custom, callback)
                     else callback.onCustomViewHidden()
@@ -174,6 +198,9 @@ internal class BrowserTabs(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
         }
+
+        private fun canChooseMedia() = current === this && !covered && error.isEmpty() &&
+            !activity.isFinishing && !activity.isDestroyed && network.site(view.url.orEmpty()) != null
 
         fun sync() {
             val active = current === this && !paused && !covered
@@ -219,12 +246,14 @@ internal class BrowserTabs(
 
         private fun reportFailure(message: String) {
             error = message
+            if (current === this) media.cancel()
             progress = 100
             if (current === this && !paused) activity.showMessage(message)
             publish()
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            if (current === this) media.cancel()
             error = ""
             if (network.site(url) == null) {
                 view.stopLoading()
@@ -252,6 +281,7 @@ internal class BrowserTabs(
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             if (current === this) {
+                media.cancel()
                 if (!paused) activity.showMessage("网页已关闭，请重新打开")
                 notify(network.summary("", false, false, 100, "网页已关闭，请重新打开"))
                 current = null
