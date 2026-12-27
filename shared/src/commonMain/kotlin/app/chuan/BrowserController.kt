@@ -14,10 +14,11 @@ data class PageState(
     val canForward: Boolean = false,
     val progress: Int = 0,
     val error: String? = null,
-    val post: PostLink? = null
+    val post: PostLink? = null,
+    val waitingForContent: Boolean = false
 )
 
-enum class Navigation { BACK, FORWARD, RELOAD, HOME }
+enum class Navigation { BACK, FORWARD, RELOAD, HOME, OPEN_EXTERNAL }
 
 /** Platform code owns the actual views, cookies and navigation history. */
 interface WebSession {

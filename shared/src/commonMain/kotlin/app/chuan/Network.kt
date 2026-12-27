@@ -2,7 +2,7 @@ package app.chuan
 
 /** Declaration order is the tab order and the first entry is the cold-start destination. */
 enum class Network(val id: String, val title: String, val domain: String, val home: String) {
-    INSTAGRAM("ig", "Instagram", "instagram.com", "https://www.instagram.com/"),
+    INSTAGRAM("ig", "Instagram", "instagram.com", "https://www.instagram.com/reels/"),
     X("x", "X", "x.com", "https://x.com/home")
 }
 

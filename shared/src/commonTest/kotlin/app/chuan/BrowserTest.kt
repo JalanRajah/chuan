@@ -54,6 +54,22 @@ class BrowserTest {
         assertEquals(listOf(Navigation.HOME), web.commands)
     }
 
+    @Test fun defaultIsReelsAndExplicitPostsStillOpenDirectly() = runTest {
+        val browser = BrowserController(web, shelf, this, {})
+        browser.start()
+        assertEquals("https://www.instagram.com/reels/", web.visits.single().first.home)
+        assertNull(PostLink.parse(ig.home))
+        browser.select(x)
+        browser.select(ig)
+        assertTrue(web.commands.isEmpty())
+        browser.select(ig)
+        assertEquals(Navigation.HOME, web.commands.single())
+        val reel = PostLink.parse("https://www.instagram.com/reel/Video-1/")!!
+        browser.open(reel)
+        assertEquals(ig to reel, web.visits.last())
+        assertEquals("https://x.com/home", x.home)
+    }
+
     @Test fun reorderedTabsStartOnFirstAndIgnoreLateEvents() = runTest {
         val browser = BrowserController(web, shelf, this, {}, listOf(x, ig))
         browser.start()

@@ -14,7 +14,32 @@ internal fun secure(raw: String): HttpUrl? {
     }
 }
 
-internal fun Network.site(raw: String) = secure(raw)?.takeIf { it.host == domain || it.host == "www.$domain" }
+internal fun Network.site(raw: String) = secure(raw)?.takeIf {
+    it.host == domain || it.host == "www.$domain" ||
+        it.host == when (this) {
+            Network.INSTAGRAM -> "m.instagram.com"
+            Network.X -> "mobile.x.com"
+        }
+}
+
+/** Never forward a login URL, query string or challenge token to another application. */
+internal fun Network.publicDestination(raw: String): String =
+    PostLink.parse(raw)?.takeIf { it.network == this }?.url ?: home
+
+/** Let the website display its own sign-in, verification or error document when one is present. */
+internal fun Network.emptyResponseError(status: Int, headers: Map<String, String>?): String? {
+    val length = headers?.entries?.firstOrNull { it.key.equals("Content-Length", ignoreCase = true) }
+        ?.value?.trim()?.toLongOrNull()
+    if (status == 429) return "$title 限制了访问频率，请稍后重试"
+    if (status < 400 || length != 0L) return null
+    return when (status) {
+        401 -> "$title 需要登录（401）"
+        403 -> "$title 拒绝了本次访问（403）"
+        404, 410 -> "此内容暂不可用（$status）"
+        in 500..599 -> "$title 暂时无法提供服务（$status）"
+        else -> "网页没有返回内容（$status）"
+    }
+}
 
 internal fun Network.summary(
     url: String,

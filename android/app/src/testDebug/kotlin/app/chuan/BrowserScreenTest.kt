@@ -95,4 +95,16 @@ class BrowserScreenTest {
             assertEquals(Network.X, visits.last())
         }
     }
+
+    @Test fun emptyResponseOffersAnExplicitHandoffAndKeepsSiteSwitchingAvailable() {
+        ui.runOnIdle { browser.receive(PageState(Network.X, error = "inactive")) }
+        ui.onNodeWithText("inactive").assertDoesNotExist()
+        ui.onNodeWithText("X").performClick()
+        ui.runOnIdle { browser.receive(PageState(Network.X, progress = 100, error = "X 拒绝了本次访问（403）")) }
+        ui.onNodeWithText("X 拒绝了本次访问（403）").assertIsDisplayed()
+        ui.onNodeWithText("外部打开").performClick()
+        ui.runOnIdle { assertEquals(listOf(Navigation.OPEN_EXTERNAL), actions) }
+        ui.onNodeWithText("Instagram").performClick().assertIsSelected()
+        ui.onNodeWithText("重试").assertDoesNotExist()
+    }
 }

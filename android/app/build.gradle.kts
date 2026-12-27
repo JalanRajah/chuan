@@ -12,8 +12,8 @@ android {
         applicationId = "app.chuan.browser"
         minSdk = 28
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.0-alpha.2"
+        versionCode = 4
+        versionName = "0.2.0-alpha.3"
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }

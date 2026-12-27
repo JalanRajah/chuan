@@ -3,20 +3,29 @@ package app.chuan
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 private val day = lightColorScheme(
     primary = Color(0xFF205BF1),
@@ -50,10 +59,10 @@ fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier)
                     // The platform view stays mounted across changes to the menu and sheets.
                     webView(Modifier.fillMaxSize())
                     val state = controller.page
-                    if (state.error != null) {
-                        LoadError(state) { controller.navigate(Navigation.RELOAD) }
-                    } else if (state.progress in 1..99) {
-                        LinearProgressIndicator(
+                    when {
+                        state.error != null -> LoadError(state, controller::navigate)
+                        state.waitingForContent -> WaitingForPage(state.network, controller::navigate)
+                        state.progress in 1..99 -> LinearProgressIndicator(
                             progress = { state.progress / 100f },
                             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp),
                             trackColor = Color.Transparent
@@ -73,15 +82,39 @@ fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier)
 }
 
 @Composable
-private fun LoadError(page: PageState, retry: () -> Unit) {
+private fun BoxScope.WaitingForPage(network: Network, navigate: (Navigation) -> Unit) {
+    var slow by remember(network) { mutableStateOf(false) }
+    LaunchedEffect(network) {
+        delay(12_000)
+        slow = true
+    }
+    // Leave the website visible while waiting. Some sign-in flows involve multiple redirects.
+    if (slow) {
+        Surface(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(), tonalElevation = 3.dp) {
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("网页加载较慢", Modifier.weight(1f), fontSize = 14.sp)
+                TextButton(onClick = { navigate(Navigation.RELOAD) }) { Text("重试") }
+                TextButton(onClick = { navigate(Navigation.OPEN_EXTERNAL) }) { Text("外部打开") }
+            }
+        }
+    }
+    LinearProgressIndicator(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp))
+}
+
+@Composable
+private fun LoadError(page: PageState, navigate: (Navigation) -> Unit) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.Center,
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally) {
             PlatformIcon(page.network, Modifier.size(36.dp))
             Spacer(Modifier.height(16.dp))
-            Text(page.error.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
+            Text(page.error.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 15.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(12.dp))
-            TextButton(onClick = retry) { Text("重试") }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { navigate(Navigation.RELOAD) }) { Text("重试") }
+                OutlinedButton(onClick = { navigate(Navigation.OPEN_EXTERNAL) }) { Text("外部打开") }
+            }
         }
     }
 }
@@ -134,6 +167,7 @@ private fun BrowserMenu(controller: BrowserController) {
             MenuNavigation("后退", Symbol.BACK, page.canBack) { controller.navigate(Navigation.BACK) }
             MenuNavigation("前进", Symbol.FORWARD, page.canForward) { controller.navigate(Navigation.FORWARD) }
             MenuNavigation("刷新网页", Symbol.RELOAD, true) { controller.navigate(Navigation.RELOAD) }
+            MenuNavigation("外部打开", Symbol.OPEN, true) { controller.navigate(Navigation.OPEN_EXTERNAL) }
         }
         MenuRule()
         val stored = page.post != null && controller.saved.any { it.link == page.post }

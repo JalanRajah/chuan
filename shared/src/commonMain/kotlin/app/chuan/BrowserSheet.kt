@@ -183,7 +183,7 @@ private fun About() {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Chuan Browser", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        Text("直接浏览 Instagram 和 X 的手机网页。点按或拖动底栏切换网站，再点当前图标回到该网站首页。")
+        Text("点按或拖动底栏切换网站。再次点按当前图标可回到 Instagram Reels 或 X 主页。")
         Text("网站分别保留登录状态。帖子链接、标题、标签和备注保存在本机。重置网站登录不会清空收藏。")
         HorizontalDivider()
         Text("开源组件", fontWeight = FontWeight.SemiBold)
