@@ -2,7 +2,7 @@
 
 未选中时，Instagram 用彩色渐变图标，X 用黑底白标。选中时只显示蓝色线标，保留 Clear 透明玻璃和原有的按压透镜。
 
-这是 IG 和 X 的本地界面样例。预览只使用随附的视频和图片，无需登录或联网。Android 工程独立于这个目录。
+这是 IG 和 X 的本地界面样例。预览只使用随附的视频和图片，无需登录或联网。Android 的 [preview 构建变体](../README.md#在-android-模拟器预览) 会打包当前目录下的 `Chuan-Brand.html`。其他构建变体使用真实网站。
 
 ![Instagram 与 X 的透明玻璃底栏在深浅背景、视频和图片上的选中效果](Brand-Detail.png)
 

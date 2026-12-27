@@ -1,10 +1,12 @@
 package app.chuan
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -18,11 +20,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -54,20 +57,18 @@ private val night = darkColorScheme(
 fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier) -> Unit) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) night else day) {
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    // The platform view stays mounted across changes to the menu and sheets.
-                    webView(Modifier.fillMaxSize())
-                    val state = controller.page
-                    when {
-                        state.error != null -> LoadError(state, controller::navigate)
-                        state.waitingForContent -> WaitingForPage(state.network, controller::navigate)
-                        state.progress in 1..99 -> LinearProgressIndicator(
-                            progress = { state.progress / 100f },
-                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp),
-                            trackColor = Color.Transparent
-                        )
-                    }
+            Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                // The website always owns the full viewport, even while the controls move.
+                webView(Modifier.fillMaxSize())
+                val state = controller.page
+                when {
+                    state.error != null -> LoadError(state, controller::navigate)
+                    state.waitingForContent -> WaitingForPage(state.network, controller::navigate)
+                    state.progress in 1..99 -> LinearProgressIndicator(
+                        progress = { state.progress / 100f },
+                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp),
+                        trackColor = Color.Transparent
+                    )
                 }
                 BrowserBar(controller)
             }
@@ -90,7 +91,7 @@ private fun BoxScope.WaitingForPage(network: Network, navigate: (Navigation) -> 
     }
     // Leave the website visible while waiting. Some sign-in flows involve multiple redirects.
     if (slow) {
-        Surface(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(), tonalElevation = 3.dp) {
+        Surface(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(), tonalElevation = 3.dp) {
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("网页加载较慢", Modifier.weight(1f), fontSize = 14.sp)
                 TextButton(onClick = { navigate(Navigation.RELOAD) }) { Text("重试") }
@@ -98,7 +99,7 @@ private fun BoxScope.WaitingForPage(network: Network, navigate: (Navigation) -> 
             }
         }
     }
-    LinearProgressIndicator(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp))
+    LinearProgressIndicator(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp))
 }
 
 @Composable
@@ -120,29 +121,28 @@ private fun LoadError(page: PageState, navigate: (Navigation) -> Unit) {
 }
 
 @Composable
-private fun BrowserBar(controller: BrowserController) {
-    val colors = MaterialTheme.colorScheme
-    HorizontalDivider(color = colors.outlineVariant.copy(alpha = .68f), thickness = .5.dp)
-    BoxWithConstraints(
-        Modifier.fillMaxWidth().height(85.dp).padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        // Keep the tabs centered independently of the menu even on compact screens.
-        val available = minOf(maxWidth, 338.dp)
-        GlassTabBar(controller.platforms, controller.page.network, controller::select,
-            Modifier.width(minOf(188.dp, (available - 110.dp).coerceAtLeast(96.dp))))
-        Box(Modifier.width(available), contentAlignment = Alignment.CenterEnd) {
-            Box {
-                Surface(
-                    onClick = { controller.display(Panel.Menu) },
-                    modifier = Modifier.size(48.dp).semantics { contentDescription = "功能菜单" },
-                    shape = CircleShape, border = BorderStroke(1.dp, colors.outlineVariant),
-                    shadowElevation = 3.dp, color = colors.surface
-                ) {
-                    Box(contentAlignment = Alignment.Center) { Glyph(Symbol.MORE, Modifier.size(24.dp)) }
-                }
-                BrowserMenu(controller)
-            }
+private fun BoxScope.BrowserBar(controller: BrowserController) {
+    val density = LocalDensity.current
+    var movedBottom by remember { mutableStateOf<Dp?>(null) }
+    if (WindowInsets.ime.getBottom(density) > 0) return
+
+    // Only the capsule takes gestures. The rest of the overlay passes touches to the website.
+    BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) {
+        val travel = (maxHeight - GlassBarHeight).coerceAtLeast(0.dp)
+        val margin = minOf(8.dp, travel / 2)
+        val bounds = margin..(travel - margin)
+        val initial = 20.dp
+        fun bottom() = (movedBottom ?: initial).coerceIn(bounds)
+        val move = rememberDraggableState { dy ->
+            movedBottom = (bottom() - with(density) { dy.toDp() }).coerceIn(bounds)
+        }
+        Box(Modifier.offset(y = -bottom())) {
+            GlassTabBar(
+                controller.platforms, controller.page.network, controller::select,
+                openMenu = { controller.display(Panel.Menu) },
+                modifier = Modifier.draggable(move, Orientation.Vertical)
+            )
+            BrowserMenu(controller)
         }
     }
 }
@@ -153,7 +153,7 @@ private fun BrowserMenu(controller: BrowserController) {
     val page = controller.page
     DropdownMenu(
         expanded = controller.panel == Panel.Menu, onDismissRequest = controller::dismiss,
-        offset = DpOffset(0.dp, 12.dp), shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(24.dp),
         containerColor = colors.surface.copy(alpha = .98f),
         modifier = Modifier.width(228.dp), shadowElevation = 12.dp,
         border = BorderStroke(.75.dp, colors.outlineVariant)

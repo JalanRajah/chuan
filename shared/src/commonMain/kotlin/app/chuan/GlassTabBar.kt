@@ -2,19 +2,16 @@ package app.chuan
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,16 +21,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalLayoutDirection
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+internal val GlassBarHeight = 48.dp
+private val tabWidth = 52.dp
 
 // The lens position is expressed in tabs. Only the final placement depends on pixel density.
 internal fun dragPosition(x: Float, width: Float, count: Int, rtl: Boolean): Float =
@@ -41,45 +41,45 @@ internal fun dragPosition(x: Float, width: Float, count: Int, rtl: Boolean): Flo
 
 internal fun nearestTab(location: Float, count: Int) = location.roundToInt().coerceIn(0, count - 1)
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun GlassTabBar(
     networks: List<Network>,
     selected: Network,
     select: (Network) -> Unit,
+    openMenu: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val dark = isSystemInDarkTheme()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val colors = MaterialTheme.colorScheme
     val active = networks.indexOf(selected)
     val count = networks.size
     val currentSelect by rememberUpdatedState(select)
     val currentIndex by rememberUpdatedState(active)
     var drag by remember { mutableStateOf<Float?>(null) }
+    val sources = remember(networks) { networks.map { MutableInteractionSource() } }
+    val pressed = sources.map { it.collectIsPressedAsState().value }.indexOf(true)
+    val target = drag?.let { nearestTab(it, count) } ?: pressed.takeIf { it >= 0 } ?: active
     val position by animateFloatAsState(
-        drag?.coerceIn(0f, count - 1f) ?: active.toFloat(),
+        drag?.coerceIn(0f, count - 1f) ?: target.toFloat(),
         spring(dampingRatio = .8f, stiffness = if (drag != null) 1200f else 500f),
         label = "selection"
     )
     val overshoot = drag?.let { it - it.coerceIn(0f, count - 1f) } ?: 0f
     val pull by animateFloatAsState(overshoot / (1f + abs(overshoot)), spring(.66f, 650f), label = "edge")
-    val sources = remember(networks) { networks.map { MutableInteractionSource() } }
-    val down = sources.map { it.collectIsPressedAsState().value }.any { it }
-    val lift by animateFloatAsState(if (down || drag != null) 1f else 0f, spring(.72f, 720f), label = "lift")
-    val glass = if (dark) listOf(Color(0xFF353840), Color(0xFF1D2027))
-        else listOf(Color.White, Color(0xFFF7F9FC))
-    val rim = if (dark) Color.White.copy(alpha = .16f) else Color(0xFFDDE3ED)
-    BoxWithConstraints(
-        modifier.height(62.dp)
+    val lift by animateFloatAsState(if (pressed >= 0 || drag != null) 1f else 0f, spring(.72f, 720f), label = "lift")
+    val glass = remember { Brush.verticalGradient(listOf(Color(0x1CFFFFFF), Color(0x04FFFFFF), Color(0x0FFFFFFF))) }
+    val rim = remember { Brush.linearGradient(listOf(Color(0x90FFFFFF), Color(0x24192948), Color(0x38FFFFFF), Color(0x99FFFFFF))) }
+    Box(
+        modifier.height(GlassBarHeight).width(tabWidth * count + 6.dp)
             .graphicsLayer {
                 translationX = (if (rtl) -1 else 1) * pull * 11.dp.toPx()
-                scaleX = 1 + .05f * abs(pull) + .012f * lift
-                scaleY = 1 + .015f * lift
+                scaleX = 1 + .05f * abs(pull) + .04f * lift
+                scaleY = 1 + .04f * lift
             }
-            .shadow(8.dp, CircleShape, ambientColor = Color(0xFF647698), spotColor = Color(0xFF40567F))
-            .background(Brush.verticalGradient(glass), CircleShape)
-            .border(1.dp, rim, CircleShape)
-            .padding(4.dp)
+            .shadow(6.dp, CircleShape, clip = false, ambientColor = Color(0x55223344), spotColor = Color(0x44223344))
+            .background(glass, CircleShape)
+            .border(.8.dp, rim, CircleShape)
+            .padding(horizontal = 3.dp)
             .selectableGroup()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -109,40 +109,47 @@ internal fun GlassTabBar(
                 )
             }
     ) {
-        val tabWidth = maxWidth / count
-        val tint = colors.primary
+        // Translucent cool light keeps the blue symbol legible over a dark Reel or a white feed.
+        val stretch = (2f * abs(position - position.roundToInt())).coerceIn(0f, 1f)
         Box(
             Modifier.offset { IntOffset((position * tabWidth.toPx()).roundToInt(), 0) }
-                .width(tabWidth).fillMaxHeight()
+                .width(tabWidth).fillMaxHeight().padding(vertical = 4.dp)
                 .graphicsLayer {
-                    scaleX = 1f + .05f * lift + .08f * abs(pull)
-                    scaleY = 1f + .065f * lift
-                    shadowElevation = lift * 4.dp.toPx()
+                    scaleX = 1f + .25f * lift + .12f * stretch + .08f * abs(pull)
+                    scaleY = 1f + .36f * lift - .08f * stretch
+                    shadowElevation = lift.coerceIn(0f, 1f) * 4.dp.toPx()
                     shape = CircleShape
                 }
-                .background(Brush.verticalGradient(listOf(tint.copy(.09f), tint.copy(.145f))), CircleShape)
-                .border(1.dp, tint.copy(.05f + lift * .16f), CircleShape)
+                .background(Color(0x42B8D0F8), CircleShape)
+                .border(.8.dp, Color.White.copy(.13f + lift * .55f), CircleShape)
         )
         Row(Modifier.fillMaxSize()) {
             networks.forEachIndexed { index, site ->
-                val highlighted = (drag?.let { nearestTab(it, count) } ?: active) == index
-                val foreground = if (highlighted) colors.primary else colors.onSurface
-                CompositionLocalProvider(LocalContentColor provides foreground) {
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight()
-                            .selectable(selected == site, sources[index], null, role = Role.Tab) { select(site) }
-                            .graphicsLayer {
-                                val zoom = 1f + lift * .085f * (1f - abs(position - index)).coerceAtLeast(0f)
-                                scaleX = zoom
-                                scaleY = zoom
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
-                    ) {
-                        PlatformIcon(site, Modifier.size(22.dp))
-                        Text(site.title, color = foreground, fontSize = 11.sp, lineHeight = 14.sp,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                val highlighted = target == index
+                val chosen = selected == site
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .semantics {
+                            contentDescription = site.title
+                            this.selected = chosen
+                        }
+                        .combinedClickable(
+                            interactionSource = sources[index], indication = null, role = Role.Tab,
+                            onLongClickLabel = if (chosen) "功能菜单" else null,
+                            onLongClick = if (chosen) openMenu else null,
+                            onClick = { select(site) }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlatformIcon(
+                        site,
+                        Modifier.size(if (highlighted) 23.dp else 20.dp).graphicsLayer {
+                            val zoom = if (highlighted) 1f + lift * .16f else 1f
+                            scaleX = zoom
+                            scaleY = zoom
+                        },
+                        selectedInk = if (highlighted) Color(0xFF1281FA) else null
+                    )
                 }
             }
         }

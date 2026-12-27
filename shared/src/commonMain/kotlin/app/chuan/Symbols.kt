@@ -10,18 +10,23 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 
 @Composable
-internal fun PlatformIcon(network: Network, modifier: Modifier) {
-    val ink = LocalContentColor.current
+internal fun PlatformIcon(network: Network, modifier: Modifier, selectedInk: Color? = null) {
     Canvas(modifier) {
         scale(size.minDimension / 24f, pivot = Offset.Zero) {
             when (network) {
-                Network.INSTAGRAM -> {
+                Network.INSTAGRAM -> if (selectedInk != null) {
+                    val line = Stroke(2.15f)
+                    drawRoundRect(selectedInk, Offset(2f, 2f), Size(20f, 20f), CornerRadius(5.9f), style = line)
+                    drawCircle(selectedInk, 4.86f, Offset(12f, 12f), style = line)
+                    drawCircle(selectedInk, 1.34f, Offset(17.9f, 6.1f))
+                } else {
                     drawRoundRect(
                         Brush.radialGradient(
                             listOf(Color(0xFFFFCD42), Color(0xFFFD7131), Color(0xFFFC245D),
@@ -35,21 +40,30 @@ internal fun PlatformIcon(network: Network, modifier: Modifier) {
                     drawCircle(Color.White, 1.13f, Offset(17.25f, 6.75f))
                 }
                 Network.X -> {
-                    drawPath(Path().apply {
+                    if (selectedInk == null) {
+                        drawRoundRect(Color.Black, size = Size(24f, 24f), cornerRadius = CornerRadius(5.8f))
+                        drawRoundRect(Color.White.copy(.26f), Offset(.4f, .4f), Size(23.2f, 23.2f),
+                            CornerRadius(5.4f), style = Stroke(.8f))
+                    }
+                    val mark = Path().apply {
+                        fillType = PathFillType.EvenOdd
                         moveTo(18.9f, 2f); lineTo(22f, 2f); lineTo(14.2f, 10.9f)
                         lineTo(23f, 22f); lineTo(16.1f, 22f); lineTo(10.7f, 14.9f)
                         lineTo(4.5f, 22f); lineTo(1.3f, 22f); lineTo(9.3f, 12.8f)
                         lineTo(1f, 2f); lineTo(8.1f, 2f); lineTo(13f, 8.5f); close()
                         moveTo(17.1f, 20.3f); lineTo(19.1f, 20.3f); lineTo(7f, 3.9f)
                         lineTo(4.8f, 3.9f); close()
-                    }, ink)
+                    }
+                    scale(if (selectedInk == null) .75f else 1f, pivot = Offset(12f, 12f)) {
+                        drawPath(mark, selectedInk ?: Color.White)
+                    }
                 }
             }
         }
     }
 }
 
-internal enum class Symbol { MORE, BACK, FORWARD, RELOAD, BOOKMARK, SHELF, RESET, INFO, CLOSE, OPEN, ADD, LINK }
+internal enum class Symbol { BACK, FORWARD, RELOAD, BOOKMARK, SHELF, RESET, INFO, CLOSE, OPEN, ADD, LINK }
 
 @Composable
 internal fun Glyph(symbol: Symbol, modifier: Modifier, filled: Boolean = false) {
@@ -60,7 +74,6 @@ internal fun Glyph(symbol: Symbol, modifier: Modifier, filled: Boolean = false) 
             fun line(x: Float, y: Float, endX: Float, endY: Float) =
                 drawLine(ink, Offset(x, y), Offset(endX, endY), pen.width, StrokeCap.Round)
             when (symbol) {
-                Symbol.MORE -> listOf(5f, 12f, 19f).forEach { drawCircle(ink, 1.85f, Offset(it, 12f)) }
                 Symbol.BACK, Symbol.FORWARD -> {
                     val start = if (symbol == Symbol.BACK) 15f else 9f
                     line(start, 5f, 24f - start, 12f)

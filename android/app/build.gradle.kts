@@ -12,11 +12,17 @@ android {
         applicationId = "app.chuan.browser"
         minSdk = 28
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.2.0-alpha.3"
+        versionCode = 6
+        versionName = "0.2.0-alpha.5"
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
+        // An isolated, offline launcher for the checked-in design preview.
+        create("preview") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".preview"
+            matchingFallbacks += "debug"
+        }
         // Local phone build keeps the previous browser's package and signing configuration.
         create("browser") {
             initWith(getByName("release"))
@@ -58,4 +64,27 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+}
+
+// Do not add the entire preview folder to assets. It also holds source code and npm's cache.
+abstract class StageOfflinePreview : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val html: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val destination: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        val source = html.get().asFile
+        source.copyTo(destination.file(source.name).get().asFile, overwrite = true)
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("preview")) { variant ->
+    val preview = tasks.register<StageOfflinePreview>("stageOfflinePreview") {
+        html.set(rootProject.layout.projectDirectory.file("../preview/Chuan-Brand.html"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(preview, StageOfflinePreview::destination)
 }
