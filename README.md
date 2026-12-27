@@ -11,7 +11,13 @@ Android 上的 Instagram、X、小红书和抖音专用浏览器。默认打开 
 3. 打开 **View → Tool Windows → Build Variants**，将 `app` 的 Active Build Variant 设为 **`preview`**，选择模拟器并点击 **Run ▶**。首次构建的环境要求见下文。
 4. 想看真实网页时，将 `app` 切换到 **`debug`**，再点击 **Run ▶**。两版使用不同的应用 ID，可以同时安装。
 
-**Chuan Preview** 直接打开[离线样例](preview/)，Instagram 使用本地短视频，X 使用静态图文。应用不申请联网权限，无需登录或安装 Node.js。构建时只会从 `preview/` 打包 `Chuan-Brand.html`。也可以[下载该文件](https://github.com/JalanRajah/chuan/raw/refs/heads/main/preview/Chuan-Brand.html)在浏览器里打开。
+要单独看原生账号切换卡片，安装 `preview` 后在终端运行以下命令。卡片会自动展开，示例账号只存在于预览进程内。可以点选账号，或收起后切换平台，再长按当前平台图标。
+
+```sh
+adb shell am start -n app.chuan.browser.preview/app.chuan.AccountPreviewActivity
+```
+
+**Chuan Preview** 默认入口直接打开[离线样例](preview/)，Instagram 使用本地短视频，X 使用静态图文。应用不申请联网权限，无需登录或安装 Node.js。构建时只会从 `preview/` 打包 `Chuan-Brand.html`。也可以[下载该文件](https://github.com/JalanRajah/chuan/raw/refs/heads/main/preview/Chuan-Brand.html)在浏览器里打开。
 
 **Chuan Browser** 以阅览模式打开真实网站。可滚动看帖、打开图文和播放视频，点按或横向拖动玻璃底栏切换平台，上下拖动可移动底栏。长按当前平台图标打开账号列表。本机收藏、系统分享导入和媒体上传暂时停用。
 
@@ -49,7 +55,8 @@ Android 9 或更高版本可安装。浏览器版的登录会话隔离需要系�
 
 ## 切换本机账号
 
-- 长按选中的平台图标，在向上展开的列表里选择账号。再点当前账号、点列表外或按系统返回键可收起列表。弹层动效参考 [Liquid Glass Select](https://liquidglass.onemorethink.dev/docs/select)，由 Compose 绘制。
+- 长按选中的平台图标，在弹出的列表里选择账号。再点当前账号、点列表外或按系统返回键可收起列表。弹层动效参考 [Liquid Glass Select](https://liquidglass.onemorethink.dev/docs/select)。
+- 账号卡片由 Compose 绘制，参考 [Glass Card 的磨砂样式](https://liquidglass.onemorethink.dev/docs/card)。默认宽 214 dp，每行至少 48 dp。账号较多时可在卡片内滚动。Android 12 及以上开启硬件加速时，只模糊卡片下方的网页。其他情况下使用较浓的半透明底色。
 - 原来的网页会话会保留。长按时如能从官网导航识别本人昵称，应用会在本机记住该账号。无法识别时，先在官网登录，再点「保存当前账号」设置本机昵称。手动保存只给网页会话命名，无法验证登录状态。
 - 点「添加账号」会为同一平台打开独立的网页会话。自行在官网登录后再次长按图标。中途切回已保存账号时，未完成的会话会保留，下次添加可继续。
 - 切回上一个账号时，应用会优先恢复已加载的帖子页面和浏览位置。全应用最多额外保留一个暂停且静音的网页。登录、验证、加载中和错误页面不参与复用。退到后台或收到内存回收通知时会释放备用网页，登录配置仍然保留。没有可复用页面时从平台首页加载。
@@ -76,7 +83,7 @@ Android 9 或更高版本可安装。浏览器版的登录会话隔离需要系�
 | --- | --- |
 | [shared/src/commonMain](shared/src/commonMain/kotlin/app/chuan/) | 平台顺序、会话控制接口、帖子链接校验、收藏数据模型、Compose 界面和交互 |
 | [android/app/src/main](android/app/src/main/kotlin/app/chuan/) | 系统 WebView、独立配置文件、[阅览路径](android/app/src/main/kotlin/app/chuan/Reader.kt)、[页面显示规则](android/app/src/main/assets/reader.js)、全屏与返回 |
-| [android/app/src/preview](android/app/src/preview/) | 在独立的 WebView 中加载随包附带的离线样例 |
+| [android/app/src/preview](android/app/src/preview/) | 离线网页样例和原生账号切换预览 |
 | [shared/src/commonTest](shared/src/commonTest/kotlin/app/chuan/) | 共享行为和链接校验测试 |
 | [android/app/src/test](android/app/src/test/kotlin/app/chuan/) | WebView 导航、页面状态、标签静音、媒体选择、Room 读写及升级兼容性 |
 | [android/app/src/testDebug](android/app/src/testDebug/kotlin/app/chuan/) | Robolectric 上的 Compose 交互测试 |
@@ -108,7 +115,5 @@ Android 9 或更高版本可安装。浏览器版的登录会话隔离需要系�
 在 Chrome 中打开 [小红书登录卡离线测试](android/app/src/test/web/xhs-login.html)，可检查翻转、返回层级、区号列表延迟加载和键盘焦点。此页面使用本地模拟弹窗，不连接平台或提交表单。
 
 [小红书瀑布流离线测试](android/app/src/test/web/xhs-feed.html)使用本地模拟笔记，检查封面比例、标题换行、宽度变化、滚动时卡片回收和底栏留白。
-
-安装 `preview` 后运行 `adb shell am start -n app.chuan.browser.preview/app.chuan.AccountPreviewActivity` 可离线试用账号列表。示例账号只存在于预览进程内，此入口不读取浏览器版的账号。
 
 依赖的 Apache 2.0 许可文本随 APK 一起打包。

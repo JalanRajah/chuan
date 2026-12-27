@@ -1,7 +1,12 @@
 package app.chuan
 
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Insets
+import android.graphics.drawable.BitmapDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
 import android.view.View
 import android.view.WindowInsets
 import androidx.activity.ComponentActivity
@@ -16,6 +21,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -48,6 +54,7 @@ class BrowserScreenTest {
     private val browser get() = requireNotNull(rendered)
     private lateinit var inputMode: InputModeManager
     private lateinit var host: View
+    private lateinit var site: View
 
     @Before fun render() {
         session = object : WebSession {
@@ -69,7 +76,12 @@ class BrowserScreenTest {
             host = LocalView.current
             BrowserScreen(browser) { size ->
                 AndroidView(
-                    factory = { View(it).apply { setOnClickListener { pageTaps++ } } },
+                    factory = { context ->
+                        View(context).apply {
+                            site = this
+                            setOnClickListener { pageTaps++ }
+                        }
+                    },
                     modifier = size.testTag("website")
                 )
             }
@@ -109,10 +121,12 @@ class BrowserScreenTest {
         x.assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
         val anchor = ig.fetchSemanticsNode().boundsInRoot
         ig.performTouchInput { longClick() }
-        ui.onNodeWithText("Adam").assertIsSelected()
-        ui.onNodeWithText("@priya").assertIsDisplayed()
+        ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Instagram 账号"))
+            .assertWidthIsEqualTo(214.dp).assertHeightIsEqualTo(159.dp)
+        ui.onNodeWithText("Adam").assertIsSelected().assertHeightIsAtLeast(48.dp)
+        ui.onNodeWithText("@priya").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         ui.onNodeWithContentDescription("上次查看时未读消息 99+ 条").assertExists()
-        ui.onNodeWithText("添加账号").assertIsDisplayed().also {
+        ui.onNodeWithText("添加账号").assertIsDisplayed().assertHeightIsAtLeast(48.dp).also {
             assertTrue(it.fetchSemanticsNode().boundsInRoot.bottom < anchor.top)
         }
         ui.runOnIdle { assertTrue(covered) }
@@ -132,6 +146,57 @@ class BrowserScreenTest {
         ui.onNodeWithText("My local X").assertDoesNotExist()
         x.performClick()
         ui.runOnIdle { assertEquals(listOf(Navigation.HOME), actions) }
+    }
+
+    @Test fun glassSoftensThePageEdgeOnlyInsideTheAccountList() {
+        ui.runOnIdle {
+            rendered = BrowserController(picker, null, ui.activity.lifecycleScope, { fail(it) })
+            browser.start()
+            // A sharp vertical black/white edge runs through the picker and the page above it.
+            val stripe = Bitmap.createBitmap(intArrayOf(Color.BLACK, Color.WHITE), 2, 1, Bitmap.Config.ARGB_8888)
+            site.background = BitmapDrawable(site.resources, stripe).apply { isFilterBitmap = false }
+        }
+        ui.onNodeWithContentDescription("Instagram").performTouchInput { longClick() }
+        val row = ui.onNodeWithText("Adam").fetchSemanticsNode().boundsInRoot
+        // PixelCopy exercises the hardware render path, unlike drawToBitmap().
+        val image = ui.runOnIdle {
+            val window = ui.activity.window
+            val view = window.decorView
+            Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { bitmap ->
+                PixelCopy.request(window, bitmap, { assertEquals(PixelCopy.SUCCESS, it) }, Handler(Looper.getMainLooper()))
+            }
+        }
+        fun contrast(y: Int, distance: Int): Int {
+            val x = image.width / 2
+            return Color.red(image.getPixel(x + distance, y)) - Color.red(image.getPixel(x - distance, y))
+        }
+        val inside = row.bottom.toInt() + 1
+        assertTrue("The page must stay sharp", contrast((row.top - row.height).toInt(), 3) > 200)
+        assertTrue("Blur softens fine detail", contrast(inside, 3) < 25)
+        assertTrue("Glass still transmits backdrop colour", contrast(inside, 40) > 35)
+    }
+
+    @Config(qualifiers = "zh-rCN-w320dp-h520dp-port-xhdpi")
+    @Test fun compactPickerScrollsToAllAccountsOnANarrowScreen() {
+        ui.runOnIdle {
+            picker.ig = AccountList("0", List(9) {
+                LocalAccount("$it", "昵称很长的账号 $it", "@user_$it", 100)
+            })
+            rendered = BrowserController(picker, null, ui.activity.lifecycleScope, { fail(it) })
+            browser.start()
+        }
+        val ig = ui.onNodeWithContentDescription("Instagram")
+        val anchor = ig.fetchSemanticsNode().boundsInRoot
+        ig.performTouchInput { longClick() }
+        val sheet = ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Instagram 账号"))
+        val bounds = sheet.fetchSemanticsNode().boundsInRoot
+        val root = ui.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds.left >= root.left && bounds.right <= root.right)
+        assertTrue(bounds.top >= root.top && bounds.bottom < anchor.top)
+        assertTrue(bounds.height <= with(ui.density) { 303.dp.toPx() })
+        ui.onNodeWithText("添加账号").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("@user_8").performScrollTo().assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals(listOf("8"), picker.switches) }
     }
 
     @Test fun outsideTapDismissesWithoutReachingWebsiteAndMovedDockCanOpenPicker() {

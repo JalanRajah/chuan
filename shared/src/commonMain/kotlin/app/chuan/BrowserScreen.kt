@@ -85,7 +85,9 @@ fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier)
                 val reserveDock = !keyboard && controller.readingOnly &&
                     (controller.layout == PageLayout.SAFE || controller.layout == PageLayout.DETAIL)
                 val clearance = if (reserveDock) readerClearance else 0.dp
-                webView(Modifier.fillMaxSize().windowInsetsPadding(pageInsets).padding(bottom = clearance))
+                val accountBackdrop = rememberAccountBackdrop(controller.panel)
+                webView(Modifier.fillMaxSize().accountBackdropSource(accountBackdrop)
+                    .windowInsetsPadding(pageInsets).padding(bottom = clearance))
                 if (edgeToEdge) SystemBarShades(barInsets)
                 Box(Modifier.matchParentSize().windowInsetsPadding(barInsets)) {
                     val state = controller.page
@@ -98,7 +100,7 @@ fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier)
                             trackColor = Color.Transparent
                         )
                     }
-                    BrowserBar(controller, keyboard)
+                    BrowserBar(controller, keyboard, accountBackdrop)
                 }
             }
         }
@@ -178,7 +180,7 @@ private fun LoadError(page: PageState, controller: BrowserController) {
 }
 
 @Composable
-private fun BoxScope.BrowserBar(controller: BrowserController, keyboard: Boolean) {
+private fun BoxScope.BrowserBar(controller: BrowserController, keyboard: Boolean, backdrop: AccountBackdrop?) {
     val density = LocalDensity.current
     var movedBottom by remember { mutableStateOf<Dp?>(null) }
     if (keyboard) return
@@ -207,7 +209,7 @@ private fun BoxScope.BrowserBar(controller: BrowserController, keyboard: Boolean
             if (!controller.readingOnly) BrowserMenu(controller)
         }
         if (controller.supportsAccounts && (controller.panel as? Panel.Accounts)?.naming != true) {
-            GlassAccountPicker(controller, bottom())
+            GlassAccountPicker(controller, bottom(), backdrop)
         }
     }
 }
