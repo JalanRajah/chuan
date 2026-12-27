@@ -14,3 +14,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Chuan"
 include(":app")
+include(":shared")
+project(":shared").projectDir = file("../shared")

@@ -2,12 +2,6 @@ package app.chuan
 
 import android.content.Context
 import androidx.room.*
-import org.json.JSONObject
-
-private val postPattern = Regex(
-    """https://(?:www\.instagram\.com/(?:p|reel|tv)/[A-Za-z0-9_-]{1,80}/|x\.com/(?:[a-z0-9_]{1,15}|i/web)/status/[0-9]{1,24})"""
-)
-fun isPostUrl(url: String) = postPattern.matches(url)
 
 @Entity(tableName = "saved_links")
 data class Bookmark(
@@ -16,22 +10,7 @@ data class Bookmark(
     val note: String,
     val tags: String,
     val savedAt: Long
-) {
-    fun json(): JSONObject = JSONObject().put("key", key).put("title", title)
-        .put("note", note).put("tags", tags).put("savedAt", savedAt)
-
-    companion object {
-        fun from(json: JSONObject, demos: Boolean): Bookmark {
-            val key = json.getString("key")
-            require(isPostUrl(key) || (demos && key.matches(Regex("demo:(ig|x):[0-9]{1,12}"))))
-            val title = json.getString("title")
-            val note = json.getString("note")
-            val tags = json.getString("tags")
-            require(title.length <= 80 && note.length <= 1000 && tags.length <= 100)
-            return Bookmark(key, title, note, tags, System.currentTimeMillis())
-        }
-    }
-}
+)
 
 @Dao
 interface LibraryDao {
@@ -55,4 +34,17 @@ abstract class Library : RoomDatabase() {
                 .build().also { instance = it }
         }
     }
+}
+
+internal class RoomBookmarks(private val records: LibraryDao) : BookmarkStore {
+    override suspend fun load(): List<SavedLink> = records.all().mapNotNull { item ->
+        val post = PostLink.parse(item.key)?.takeIf { it.url == item.key } ?: return@mapNotNull null
+        SavedLink(post, item.title, item.tags, item.note)
+    }
+
+    override suspend fun put(record: SavedLink) {
+        records.save(Bookmark(record.link.url, record.title, record.note, record.tags, System.currentTimeMillis()))
+    }
+
+    override suspend fun remove(link: PostLink) = records.remove(link.url)
 }
