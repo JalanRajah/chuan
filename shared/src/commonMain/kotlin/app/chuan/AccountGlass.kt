@@ -6,41 +6,48 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal expect val Canvas.canBlurLayers: Boolean
 
-/** The page stays sharp. Only the small area behind the picker gets a blur effect. */
-internal class AccountBackdrop(val page: GraphicsLayer, val frost: GraphicsLayer) {
+/** Shared by the account card and sidebar. Only the covered rectangle is blurred. */
+internal class GlassBackdrop(val page: GraphicsLayer, val frost: GraphicsLayer) {
     var pageOrigin by mutableStateOf(Offset.Zero)
     var cardOrigin by mutableStateOf(Offset.Zero)
 }
 
 @Composable
-internal fun rememberAccountBackdrop(panel: Panel?): AccountBackdrop? {
+internal fun rememberAccountBackdrop(panel: Panel?): GlassBackdrop? {
     if (panel !is Panel.Accounts || panel.naming || panel.choices == null) return null
-    val radius = with(LocalDensity.current) { 14.dp.toPx() }
+    return rememberGlassBackdrop(14.dp)
+}
+
+@Composable
+internal fun rememberGlassBackdrop(blurRadius: Dp): GlassBackdrop? {
+    val radius = with(LocalDensity.current) { blurRadius.toPx() }
     val blur = remember(radius) { BlurEffect(radius, radius, TileMode.Clamp) }
     if (!blur.isSupported()) return null
 
-    // The two display lists live only while the picker is open. No page pixels are
+    // The two display lists live only while the glass is visible. No page pixels are
     // copied to a bitmap, persisted, or read back on the CPU.
     val page = rememberGraphicsLayer()
     val frost = rememberGraphicsLayer()
     return remember(page, frost, blur) {
         frost.renderEffect = blur
         frost.clip = true
-        AccountBackdrop(page, frost)
+        GlassBackdrop(page, frost)
     }
 }
 
-internal fun Modifier.accountBackdropSource(backdrop: AccountBackdrop?): Modifier {
+internal fun Modifier.glassBackdropSource(backdrop: GlassBackdrop?): Modifier {
     if (backdrop == null) return this
     return onGloballyPositioned { backdrop.pageOrigin = it.positionInRoot() }
         .drawWithContent {
@@ -51,11 +58,19 @@ internal fun Modifier.accountBackdropSource(backdrop: AccountBackdrop?): Modifie
         }
 }
 
-internal fun Modifier.accountGlass(backdrop: AccountBackdrop?, dark: Boolean): Modifier {
-    val positioned = if (backdrop == null) this else onGloballyPositioned {
-        backdrop.cardOrigin = it.positionInRoot()
+internal fun Modifier.glassPosition(backdrop: GlassBackdrop?): Modifier =
+    if (backdrop == null) this else onGloballyPositioned { backdrop.cardOrigin = it.positionInRoot() }
+
+internal fun DrawScope.drawFrost(backdrop: GlassBackdrop) {
+    val delta = backdrop.pageOrigin - backdrop.cardOrigin
+    backdrop.frost.record {
+        translate(delta.x, delta.y) { drawLayer(backdrop.page) }
     }
-    return positioned.drawWithCache {
+    drawLayer(backdrop.frost)
+}
+
+internal fun Modifier.accountGlass(backdrop: GlassBackdrop?, dark: Boolean): Modifier =
+    glassPosition(backdrop).drawWithCache {
         val base = if (dark) Color(0xFF111927) else Color(0xFFF9FBFF)
         val tint = if (dark) .73f else .61f
         val sheen = Brush.verticalGradient(
@@ -65,15 +80,10 @@ internal fun Modifier.accountGlass(backdrop: AccountBackdrop?, dark: Boolean): M
         )
         onDrawBehind {
             val opacity = if (backdrop != null && drawContext.canvas.canBlurLayers) {
-                val delta = backdrop.pageOrigin - backdrop.cardOrigin
-                backdrop.frost.record {
-                    translate(delta.x, delta.y) { drawLayer(backdrop.page) }
-                }
-                drawLayer(backdrop.frost)
+                drawFrost(backdrop)
                 tint
             } else .88f // Denser glass keeps handles readable on software canvases.
             drawRect(base.copy(opacity))
             drawRect(sheen)
         }
     }
-}

@@ -142,9 +142,11 @@ main#viewer {
   aspect-ratio: auto;
   --safe: 24px;
   --safeTop: 28px;
+  --safeLeft: max(var(--android-left, 0px), env(safe-area-inset-left, 0px));
+  --safeRight: max(var(--android-right, 0px), env(safe-area-inset-right, 0px));
   --air: 8px;
-  --edge-left: calc(12px + max(var(--android-left, 0px), env(safe-area-inset-left, 0px)));
-  --edge-right: calc(12px + max(var(--android-right, 0px), env(safe-area-inset-right, 0px)));
+  --edge-left: calc(12px + var(--safeLeft));
+  --edge-right: calc(12px + var(--safeRight));
   --sidebar-width: min(73%, 360px);
   background: white;
   color: white;
@@ -227,7 +229,7 @@ html[data-android-preview] main#viewer {
   --air: 12px;
 }
 /* A local shadow keeps the system icons legible over white posts. */
-html[data-android-preview].daylight #viewer:not(:has(.reader-page[inert]))::after {
+html[data-android-preview].daylight #viewer::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -517,40 +519,9 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   z-index: 1;
   background: #101216;
   overflow: clip;
-  transition:
-    transform 210ms ease,
-    border-radius 210ms ease,
-    box-shadow 210ms ease;
 }
-.reader-page[inert] {
-  transform: translateX(var(--sidebar-width));
-  border-radius: 44px;
-  box-shadow: -5px 0 22px #1020381c;
-  transition-duration: 280ms;
-}
-.reader-page::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 12;
-  background: white;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 240ms ease;
-}
-.reader-page[inert]::after {
-  opacity: 0.54;
-}
-.reader-page[inert] .sidebar-open {
+.reader-page[inert] :is(.sidebar-open, #topsearch, .dock) {
   visibility: hidden;
-}
-.reader-page[inert] ~ .system > * {
-  color: #101721;
-  filter: none;
-}
-#viewer .reader-page[inert] ~ .system::after {
-  background: #101721;
-  box-shadow: none;
 }
 .sidebar-open {
   position: absolute;
@@ -571,36 +542,72 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
 .sidebar-open:active svg {
   transform: scale(0.9);
 }
+/* Only the glass moves. The clear area to its right dismisses the pane. */
 .sidebar-layer {
   position: absolute;
   inset: 0;
+  z-index: 2;
+  touch-action: none;
+}
+.sidebar-layer[inert] {
+  pointer-events: none;
+}
+.sidebar-dismiss {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  outline-offset: -3px;
 }
 #sidebar {
   position: absolute;
   inset: 0 auto 0 0;
   width: var(--sidebar-width);
-  background: white;
-  transition:
-    transform 280ms ease,
-    opacity 240ms ease;
+  transition: transform 300ms cubic-bezier(0.2, 0.88, 0.25, 1), visibility 0s;
 }
-[inert] > #sidebar {
-  opacity: 0;
-  transform: translateX(-18%);
+.sidebar-layer[inert] #sidebar {
+  transform: translateX(-100%);
+  visibility: hidden;
+  transition: transform 210ms cubic-bezier(0.4, 0, 0.7, 0.4), visibility 0s 210ms;
 }
-.sidebar-dismiss {
+/* Mask just the glass, leaving the hit area and any menu content intact.
+   Keep the fade in sync with sidebarFade in BrowserDrawer.kt. */
+#sidebar::before {
+  content: '';
   position: absolute;
-  z-index: 2;
-  top: 0;
-  right: 0;
-  width: calc(100% - var(--sidebar-width));
-  height: 100%;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  outline-offset: -3px;
-  cursor: pointer;
-  touch-action: manipulation;
+  inset: 0;
+  pointer-events: none;
+  --tint: rgb(217 236 250 / 3.5%);
+  --fade: linear-gradient(
+    to right,
+    rgb(0 0 0 / 90%) 52%,
+    rgb(0 0 0 / 86%) 60%,
+    rgb(0 0 0 / 72%) 67%,
+    rgb(0 0 0 / 45%) 76%,
+    rgb(0 0 0 / 18%) 85%,
+    rgb(0 0 0 / 4%) 92%,
+    transparent 100%
+  );
+  background: linear-gradient(155deg, #ffffff12, #ffffff01 32%, #94c9f407 70%, #c1e9ff0e), var(--tint);
+  -webkit-backdrop-filter: blur(7px) saturate(112%);
+  backdrop-filter: blur(7px) saturate(112%);
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
+}
+@media (prefers-color-scheme: dark) {
+  #sidebar::before {
+    --tint: rgb(17 34 54 / 8%);
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  #sidebar::before {
+    --tint: rgb(161 189 210 / 22%);
+  }
 }
 #topsearch {
   position: absolute;
@@ -852,8 +859,7 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   color: #87c6ff;
 }
 @media (prefers-reduced-motion: reduce) {
-  #viewer .reader-page,
-  #viewer .reader-page::after,
+  #viewer #sidebar,
   #viewer #topsearch *,
   #viewer .dock *,
   #viewer aside {

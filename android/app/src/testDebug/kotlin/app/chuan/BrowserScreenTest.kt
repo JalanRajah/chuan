@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.drawToBitmap
 import androidx.lifecycle.lifecycleScope
+import kotlin.math.abs
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
@@ -151,6 +152,15 @@ class BrowserScreenTest {
         ui.runOnIdle { assertEquals(listOf(Navigation.HOME), actions) }
     }
 
+    // PixelCopy exercises the hardware render path, unlike drawToBitmap().
+    private fun captureWindow(): Bitmap = ui.runOnIdle {
+        val window = ui.activity.window
+        val view = window.decorView
+        Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { bitmap ->
+            PixelCopy.request(window, bitmap, { assertEquals(PixelCopy.SUCCESS, it) }, Handler(Looper.getMainLooper()))
+        }
+    }
+
     @Test fun glassSoftensThePageEdgeOnlyInsideTheAccountList() {
         ui.runOnIdle {
             rendered = BrowserController(picker, null, ui.activity.lifecycleScope, { fail(it) })
@@ -161,14 +171,7 @@ class BrowserScreenTest {
         }
         ui.onNodeWithContentDescription("Instagram").performTouchInput { longClick() }
         val row = ui.onNodeWithText("Adam").fetchSemanticsNode().boundsInRoot
-        // PixelCopy exercises the hardware render path, unlike drawToBitmap().
-        val image = ui.runOnIdle {
-            val window = ui.activity.window
-            val view = window.decorView
-            Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { bitmap ->
-                PixelCopy.request(window, bitmap, { assertEquals(PixelCopy.SUCCESS, it) }, Handler(Looper.getMainLooper()))
-            }
-        }
+        val image = captureWindow()
         fun contrast(y: Int, distance: Int): Int {
             val x = image.width / 2
             return Color.red(image.getPixel(x + distance, y)) - Color.red(image.getPixel(x - distance, y))
@@ -348,6 +351,76 @@ class BrowserScreenTest {
         ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertDoesNotExist()
     }
 
+    @Test fun fullHeightSidebarFadesToTheUnchangedPage() {
+        ui.runOnIdle {
+            rendered = BrowserController(picker, null, ui.activity.lifecycleScope, { fail(it) })
+            browser.start()
+            browser.receive(PageState(Network.INSTAGRAM, layout = PageLayout.VIDEO))
+            // Equally sharp edges in the frosted area, the fade and the exposed part of the video.
+            val pixels = IntArray(10) { if (it % 2 == 0) Color.BLACK else Color.WHITE }
+            val stripe = Bitmap.createBitmap(pixels, 10, 1, Bitmap.Config.ARGB_8888)
+            site.background = BitmapDrawable(site.resources, stripe).apply { isFilterBitmap = false }
+            host.dispatchApplyWindowInsets(WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, 100, 0, 0))
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+                .build())
+        }
+        val before = captureWindow()
+        ui.onNodeWithContentDescription("打开侧边栏").performClick()
+        val pane = ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "侧边栏"))
+        val bounds = pane.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val root = ui.onRoot().fetchSemanticsNode().boundsInRoot
+        assertEquals(root.left, bounds.left, 1f)
+        assertEquals(root.top, bounds.top, 1f)
+        assertEquals(root.bottom, bounds.bottom, 1f)
+        assertEquals(root.width * .73f, bounds.width, 1f)
+
+        val after = captureWindow()
+        fun contrast(image: Bitmap, edge: Int, y: Int = image.height / 2, distance: Int = 2): Int {
+            val x = image.width * edge / 10
+            return abs(Color.red(image.getPixel(x + distance, y)) - Color.red(image.getPixel(x - distance, y)))
+        }
+        val levels = listOf(3, 5, 6, 7).map { contrast(after, it) }
+        assertTrue("Source edge must be sharp", contrast(before, 3) > 220)
+        assertTrue("Translucent frost softens fine detail: $levels", levels.first() in 15..85)
+        assertTrue("Large shapes retain their colours", contrast(after, 3, distance = 30) > 175)
+        assertTrue("Detail returns gradually: $levels", levels.zipWithNext().all { (a, b) -> b > a + 15 })
+        assertTrue("The edge is nearly clear: $levels", levels.last() > 230)
+        for (y in listOf(16, after.height - 16)) {
+            assertTrue("Frost reaches behind system bars", contrast(after, 3, y) < contrast(before, 3, y) / 2)
+        }
+        for (x in listOf(after.width * 9 / 10 - 6, after.width * 9 / 10 + 6)) {
+            assertEquals(before.getPixel(x, before.height / 2), after.getPixel(x, after.height / 2))
+        }
+
+        pane.performTouchInput { click() }
+        pane.assertIsDisplayed()
+        ui.runOnIdle {
+            assertTrue(covered)
+            assertEquals(0, pageTaps)
+            assertTrue(browser.back())
+        }
+        pane.assertDoesNotExist()
+        ui.runOnIdle { assertFalse(covered) }
+    }
+
+    @Config(sdk = [28], qualifiers = "zh-rCN-w720dp-h360dp-land-night-xhdpi")
+    @Test fun legacySidebarKeepsTheBackdropVisibleAndLeavesSpaceToDismissInLandscape() {
+        ui.runOnIdle { site.setBackgroundColor(Color.WHITE) }
+        ui.onNodeWithContentDescription("打开侧边栏").performClick()
+        val pane = ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "侧边栏"))
+        val bounds = pane.assertWidthIsEqualTo(360.dp).fetchSemanticsNode().boundsInRoot
+        val image = ui.runOnIdle { host.drawToBitmap() }
+        val y = bounds.center.y.toInt()
+        val face = Color.red(image.getPixel(bounds.center.x.toInt(), y))
+        val fade = Color.red(image.getPixel((bounds.width * .76f).toInt(), y))
+        assertTrue("Light translucent fallback: $face", face in 201..236)
+        assertTrue("Legacy tint also fades: $face, $fade", fade in (face + 5)..251)
+        assertEquals(Color.WHITE, image.getPixel(image.width * 3 / 4, y))
+        ui.onRoot().performTouchInput { click(Offset(width * .75f, centerY)) }
+        pane.assertDoesNotExist()
+    }
+
     @OptIn(ExperimentalTestApi::class)
     @Test fun emptySidebarDismissesWithoutReadingAccountsOrTouchingThePage() {
         ui.runOnIdle {
@@ -358,6 +431,9 @@ class BrowserScreenTest {
         val open = ui.onNodeWithContentDescription("打开侧边栏")
         val pane = ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "侧边栏"))
         val siteBounds = ui.onNodeWithTag("website").fetchSemanticsNode().boundsInRoot
+        val dock = ui.onNodeWithContentDescription("Instagram")
+        dock.performTouchInput { swipe(center, Offset(centerX, -420f), durationMillis = 370) }
+        val dockBounds = dock.fetchSemanticsNode().boundsInRoot
         val button = open.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp).fetchSemanticsNode().boundsInRoot
         assertTrue(button.right < siteBounds.width / 4 && button.bottom < siteBounds.height / 4)
         open.performTouchInput { click() }
@@ -372,6 +448,7 @@ class BrowserScreenTest {
         pane.assertDoesNotExist()
         ui.runOnIdle { assertFalse(covered); assertEquals(0, pageTaps) }
         assertEquals(siteBounds, ui.onNodeWithTag("website").fetchSemanticsNode().boundsInRoot)
+        assertEquals(dockBounds, dock.fetchSemanticsNode().boundsInRoot)
         ui.onNodeWithContentDescription("X").performClick()
         open.performClick()
         pane.assertIsDisplayed()

@@ -88,7 +88,7 @@ fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier)
                 var wave by remember(controller, controller.page.network) { mutableStateOf<Offset?>(null) }
                 webView(Modifier.fillMaxSize()
                     .accountWave(wave, controller.panel != null || keyboard || controller.page.error != null) { wave = null }
-                    .accountBackdropSource(accountBackdrop)
+                    .glassBackdropSource(accountBackdrop)
                     .windowInsetsPadding(pageInsets).padding(bottom = clearance))
                 if (edgeToEdge) SystemBarShades(barInsets)
                 Box(Modifier.matchParentSize().windowInsetsPadding(barInsets)) {
@@ -151,11 +151,11 @@ private fun LoadError(page: PageState, controller: BrowserController) {
 
 @Composable
 private fun BoxScope.BrowserBar(
-    controller: BrowserController, keyboard: Boolean, backdrop: AccountBackdrop?, onSwitched: (Offset) -> Unit
+    controller: BrowserController, keyboard: Boolean, backdrop: GlassBackdrop?, onSwitched: (Offset) -> Unit
 ) {
     val density = LocalDensity.current
     var movedBottom by remember { mutableStateOf<Dp?>(null) }
-    if (keyboard) return
+    if (keyboard || controller.panel == Panel.Sidebar) return
 
     // Only the capsule takes gestures. The rest of the overlay passes touches to the website.
     BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) {

@@ -50,7 +50,7 @@ private val dividerSpace = 5.dp
 /** Grow from the selected icon without changing the size or position of the dock. */
 @Composable
 internal fun BoxWithConstraintsScope.GlassAccountPicker(
-    controller: BrowserController, bottom: Dp, backdrop: AccountBackdrop?, onSwitched: (Offset) -> Unit
+    controller: BrowserController, bottom: Dp, backdrop: GlassBackdrop?, onSwitched: (Offset) -> Unit
 ) {
     val open = controller.panel as? Panel.Accounts
     var retained by remember { mutableStateOf<Panel.Accounts?>(null) }

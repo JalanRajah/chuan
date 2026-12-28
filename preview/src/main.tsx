@@ -13,7 +13,6 @@ import { ig, x, xhs as red, dy } from './platform'
 import { Search } from './Search'
 import { useAccountWave } from './account-wave'
 import { GlassCard } from './lib/glass-card'
-import { followGlass } from './lib/glass-layer'
 import { xhs, note, Glyph } from './visual'
 import ocean from './media/ocean.png'
 import sea from './media/sea.jpg'
@@ -336,15 +335,15 @@ function useKeyboard() {
 
 // This logic changes only foreground contrast. It cannot change feed geometry.
 // No pixels are read back from another site. These are the preview's local elements.
-function useOverlayInk(tab: Platform, home: number) {
+function useOverlayInk(tab: Platform, home: number, sidebar: boolean) {
   useLayoutEffect(() => {
+    if (sidebar) return
     const host = document.getElementById('viewer')!
     const search = document.getElementById('topsearch')!
     const menu = host.querySelector<HTMLButtonElement>('.sidebar-open')!
     const shell = search.querySelector<HTMLElement>('.search-shell')!
     const labels = host.querySelectorAll<HTMLElement>('.system > *')
     function refresh() {
-      if (menu.closest('[inert]')) return
       const active = host.querySelector<HTMLElement>('[role=tabpanel]:not([hidden])')
       if (!active) return
       const paper = !!active.querySelector('.scroller')
@@ -399,23 +398,17 @@ function useOverlayInk(tab: Platform, home: number) {
     const fit = new ResizeObserver(queue)
     fit.observe(host)
     fit.observe(shell)
-    const page = host.querySelector<HTMLElement>('.reader-page')!
-    const settled = (event: TransitionEvent) => {
-      if (event.target === page && event.propertyName === 'transform') queue()
-    }
-    page.addEventListener('transitionend', settled)
     host.addEventListener('scroll', queue, { passive: true, capture: true })
     host.addEventListener('load', queue, true)
     refresh()
     queue()
     return () => {
       fit.disconnect()
-      page.removeEventListener('transitionend', settled)
       cancelAnimationFrame(frame)
       host.removeEventListener('scroll', queue, true)
       host.removeEventListener('load', queue, true)
     }
-  }, [tab, home])
+  }, [tab, home, sidebar])
 }
 
 function Viewer() {
@@ -433,7 +426,7 @@ function Viewer() {
   const [home, reset] = useState(0)
   const day = tab === 'x' || tab === 'xhs'
   useKeyboard()
-  useOverlayInk(tab, home)
+  useOverlayInk(tab, home, sidebar)
   function dismissSidebar() {
     setSidebar(false)
     requestAnimationFrame(() => menu.current?.focus({ preventScroll: true }))
@@ -441,11 +434,6 @@ function Viewer() {
   useLayoutEffect(() => {
     if (!sidebar) return
     close.current?.focus({ preventScroll: true })
-    const title = document.title
-    document.title = 'Chuan · 侧边栏'
-    return () => {
-      document.title = title
-    }
   }, [sidebar])
   useEffect(() => allowReposition(document.querySelector<HTMLElement>('.dock')!), [])
   useEffect(() => {
@@ -512,33 +500,7 @@ function Viewer() {
   }, [tab, day, panel])
   return (
     <>
-      <div
-        className="sidebar-layer"
-        role={sidebar ? 'dialog' : undefined}
-        aria-modal={sidebar || undefined}
-        aria-label={sidebar ? '侧边栏' : undefined}
-        inert={!sidebar}
-        data-glass-skip=""
-      >
-        <aside id="sidebar" />
-        {sidebar && (
-          <button
-            ref={close}
-            type="button"
-            className="sidebar-dismiss"
-            aria-label="关闭侧边栏"
-            onClick={dismissSidebar}
-          />
-        )}
-      </div>
-      <div
-        className="reader-page"
-        inert={sidebar}
-        onTransitionStart={(event) => {
-          if (event.target === event.currentTarget && event.propertyName === 'transform')
-            followGlass(event.currentTarget)
-        }}
-      >
+      <div className="reader-page" inert={sidebar}>
         <button
           ref={menu}
           type="button"
@@ -628,6 +590,25 @@ function Viewer() {
             </GlassCard>
           </aside>
         )}
+      </div>
+      <div
+        className="sidebar-layer"
+        role={sidebar ? 'dialog' : undefined}
+        aria-modal={sidebar || undefined}
+        aria-label={sidebar ? '侧边栏' : undefined}
+        inert={!sidebar}
+        data-glass-skip=""
+      >
+        {sidebar && (
+          <button
+            ref={close}
+            type="button"
+            className="sidebar-dismiss"
+            aria-label="关闭侧边栏"
+            onClick={dismissSidebar}
+          />
+        )}
+        <aside id="sidebar" />
       </div>
       {!androidPreview && <Bars />}
     </>

@@ -3,7 +3,6 @@ package app.chuan
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.ViewGroup
-import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -39,14 +38,6 @@ class PreviewActivity : ComponentActivity() {
                 allowFileAccess = false
                 allowContentAccess = false
                 blockNetworkLoads = true
-            }
-            // The bundled document switches its title with the visible pane. No JS bridge.
-            webChromeClient = object : WebChromeClient() {
-                override fun onReceivedTitle(view: WebView, title: String?) {
-                    val sidebar = view.url == previewUrl && title == "Chuan · 侧边栏"
-                    icons.isAppearanceLightStatusBars = sidebar
-                    icons.isAppearanceLightNavigationBars = sidebar
-                }
             }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
