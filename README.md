@@ -46,7 +46,7 @@ adb shell am start -n app.chuan.browser.preview/app.chuan.PreviewActivity
 | preview | `app.chuan.browser.preview` | 离线样例，无需账号 |
 | browser | `app.chuan.browser` | 本机测试，关闭应用调试，使用开发机调试签名 |
 | debug | `app.chuan.browser.debug` | Android Studio 开发和自动化测试 |
-| local | `app.chuan.browser.local` | 另装一份独立的本机测试包 |
+| local | `app.chuan.browser.local` | 可与浏览器并存的独立测试包，允许通过 adb 和 Perfetto 分析性能 |
 | release | `app.chuan.browser.release` | 未签名发行构建，发布前需自行签名 |
 
 需要浏览器测试包时，在 `android/` 目录运行 `./gradlew :app:assembleBrowser`，输出为 `app/build/outputs/apk/browser/app-browser.apk`。
@@ -74,8 +74,8 @@ Android 9 或更高版本可安装。浏览器版的登录会话隔离需要系�
 - 发现页和笔记详情出现 rednote 登录弹窗时，点左侧「小红书」进入官网手机号页并预选中国大陆 `+86`，点右侧「rednote」查看官网国际登录选项。左上角可返回重选，右上角关闭弹窗。实际站点、可用账号和扫码所需的应用由平台决定。若官网改版，请在原登录页手动选择区号。验证码、协议确认和登录均由用户在官网操作。
 - 抖音标签加载抖音官网的推荐流。上下滑动切换作品，网页端可播放的内容以平台当前提供的为准。抖音的浏览会话和其他平台相互独立。
 - 页面优先显示帖子。应用隐藏已识别的站点导航、搜索、发布及互动控件，保留媒体播放和必要的登录验证。站点改版或页面语言变化可能影响控件识别。
-- 具备独立标签静音能力时，允许网页自行控制视频起播，应用切入后台或切换平台会静音非活动页面。其他设备可能需要点按播放。网页发起全屏播放后可用系统返回键退出。
-- 主页面长时间没有显示时可以重试。若网站拒绝访问且没有返回页面，应用显示状态码。单张图片或视频资源请求失败不会替换整个页面。
+- 在支持独立静音的设备上，切站、打开账号面板或离开应用时先静音原页，再请求暂停阅读页的音视频。切回时不强制播放。其他设备需要点按播放，且不保留备用账号页。系统返回键可退出网页全屏。
+- 在前台累计等待 12 秒还没有足够的内容信号时，可以关闭提示继续操作，也可以手动重试。若网站拒绝访问且没有返回页面，应用显示状态码。单张图片或视频资源请求失败不会替换整个页面。
 
 ## 结构
 
@@ -88,7 +88,7 @@ Android 9 或更高版本可安装。浏览器版的登录会话隔离需要系�
 | [android/app/src/test](android/app/src/test/kotlin/app/chuan/) | WebView 导航、页面状态、标签静音、媒体选择、Room 读写及升级兼容性 |
 | [android/app/src/testDebug](android/app/src/testDebug/kotlin/app/chuan/) | Robolectric 上的 Compose 交互测试 |
 
-修改 [Network.kt](shared/src/commonMain/kotlin/app/chuan/Network.kt) 内的枚举顺序即可更改冷启动平台和底栏排列。启动时优先显示底栏，每个网站首次打开时才创建 WebView。屏幕切换后，同一 Activity 中的页面、滚动位置和历史记录继续保留。进程重启后回到第一个网站，网站可能要求重新验证。
+修改 [Network.kt](shared/src/commonMain/kotlin/app/chuan/Network.kt) 内的枚举顺序即可更改冷启动平台和底栏排列。启动时优先显示底栏，每个网站首次打开时才创建 WebView。常规切站复用同一账号的页面和历史记录。连续退到后台 30 秒后，应用会尝试释放未选中的阅读页，尽量保留登录、验证和编辑页。系统内存紧张时可能提前回收。重建页面会丢失滚动位置和部分历史，能确认归属时优先返回公开帖子，否则回到平台首页。进程重启后按默认平台冷启动。
 
 [BrowserController](shared/src/commonMain/kotlin/app/chuan/BrowserController.kt) 通过 `WebSession` 调用宿主，当前阅览模式不连接 `BookmarkStore`。账号列表通过 `AccountSessions` 获取当前平台的展示资料，网页会话由 Android WebView 隔离和保存。
 
@@ -115,5 +115,7 @@ Android 9 或更高版本可安装。浏览器版的登录会话隔离需要系�
 在 Chrome 中打开 [小红书登录卡离线测试](android/app/src/test/web/xhs-login.html)，可检查翻转、返回层级、区号列表延迟加载和键盘焦点。此页面使用本地模拟弹窗，不连接平台或提交表单。
 
 [小红书瀑布流离线测试](android/app/src/test/web/xhs-feed.html)使用本地模拟笔记，检查封面比例、标题换行、宽度变化、滚动时卡片回收和底栏留白。
+
+[媒体离线测试](android/app/src/test/web/reader-media.html)使用本地画布生成视频，检查遮挡、动态播放、恢复和内容探测。[WebView 验收说明](docs/webview-validation.md)包含同源双账号测试、内存回收、性能测量和实验开关。
 
 依赖的 Apache 2.0 许可文本随 APK 一起打包。

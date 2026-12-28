@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chuan · media lifecycle</title>
+<style>video { position:fixed; inset:0; width:100vw; height:100vh }</style>
+<body>
+<pre id="result">Running…</pre>
+<script src="../../main/assets/reader.js"></script>
+<script>
+  async function run() {
+    let checks = 0
+    function check(value, message) {
+      if (!value) throw Error(message)
+      checks++
+    }
+    const key = Symbol.for('chuan.reader')
+    const routes = { FEED: '^' + location.pathname.replace(/[.]/g, '\\.') + '$' }
+    installReader('x', ['https://other.invalid'], routes, '^/login$', 0, 0, 0)
+    check(!window[key], 'Only the allowed origin')
+    installReader('x', [location.origin], routes, '^/login$', 0, 0, 0)
+    const reader = window[key]
+    check(reader.hasContent() === false, 'Empty body does not count as reading content')
+
+    // A local video stream exercises native play/pause events without using a network or camera.
+    const canvas = document.createElement('canvas')
+    const context = canvas.getContext('2d')
+    const stream = canvas.captureStream(24)
+    const tick = setInterval(() => context.fillRect(0, 0, 10, 10), 40)
+    const video = document.createElement('video')
+    video.muted = true
+    video.volume = 0.25
+    video.srcObject = stream
+    document.body.append(video)
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+    try {
+      await video.play()
+      await wait(350)
+      check(video.currentTime > 0, 'The media clock was running before suspension')
+      check(!video.paused && reader.hasContent(), 'Active playback and sized content')
+      reader.setActive(false)
+      check(video.paused, 'Cover pauses the playing video')
+      check(video.muted && video.volume === 0.25, 'Preserve website media settings')
+      await wait(1000)
+      const position = video.currentTime
+      await wait(5000)
+      check(Math.abs(video.currentTime - position) <= 0.1, 'Playback clock stops for five seconds')
+      await video.play().catch(() => {})
+      await wait(100)
+      check(video.paused, 'A later play event cannot restart a covered video')
+      const audio = document.createElement('audio')
+      let calls = 0
+      audio.pause = () => calls++
+      document.body.append(audio)
+      audio.dispatchEvent(new Event('play'))
+      check(calls === 1, 'Capture a new audio element inserted while covered')
+      reader.setActive(true)
+      check(video.paused, 'No forced resume')
+      await video.play()
+      check(!video.paused, 'Active site can resume')
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      check(video.paused, 'Visibility is independent of the host signal')
+      delete document.hidden
+      if (location.protocol !== 'file:') {
+        history.pushState({}, '', '/login')
+        reader.setActive(false)
+        audio.dispatchEvent(new Event('play'))
+        check(calls === 1 && !reader.hasContent(), 'Leave sign-in routes alone')
+      }
+      return checks + ' passed'
+    } finally {
+      clearInterval(tick)
+      stream.getTracks().forEach(track => track.stop())
+      video.remove()
+    }
+  }
+  run().then(result => { document.querySelector('#result').textContent = result })
+    .catch(error => { document.querySelector('#result').textContent = 'Failed: ' + error.message })
+</script>
+</body>
+</html>

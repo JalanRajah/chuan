@@ -55,10 +55,29 @@ internal fun Network.isReadingPage(raw: String): Boolean = site(raw)?.let { read
 internal data class ReaderInsets(val top: Int = 0, val bottom: Int = 0)
 
 internal class ReaderScripts(private val assets: AssetManager) {
-    private val script by lazy { assets.open("reader.js").bufferedReader().use { it.readText() } }
+    // If the worker is still reading at first install, the UI must not wait for a lazy lock.
+    private val script by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        webTrace("readerAsset") { assets.open("reader.js").bufferedReader().use { it.readText() } }
+    }
     private val xhsLogin by lazy { assets.open("xhs-login.js").bufferedReader().use { it.readText() } }
     private val xhsFeed by lazy { assets.open("xhs-feed.js").bufferedReader().use { it.readText() } }
     private val account by lazy { assets.open("account.js").bufferedReader().use { it.readText() } }
+
+    fun prepare() {
+        script
+    }
+
+    fun media(view: WebView, network: Network, active: Boolean) {
+        if (!network.isReadingPage(view.url.orEmpty())) return
+        view.evaluateJavascript("window[Symbol.for('chuan.reader')]?.setActive?.($active);void 0", null)
+    }
+
+    fun probe(view: WebView, network: Network, result: (Boolean?) -> Unit) {
+        if (!network.isReadingPage(view.url.orEmpty())) return result(null)
+        view.evaluateJavascript("window[Symbol.for('chuan.reader')]?.hasContent?.() === true") {
+            result(it?.toBooleanStrictOrNull())
+        }
+    }
 
     fun readAccount(view: WebView, network: Network, receive: (String?) -> Unit) {
         val url = network.site(view.url.orEmpty()) ?: return
@@ -69,14 +88,19 @@ internal class ReaderScripts(private val assets: AssetManager) {
     }
 
     /** Return a commit-time fallback only on WebViews without document-start support. */
-    fun install(view: WebView, network: Network, insets: ReaderInsets, setLoginShade: (Boolean) -> Unit): String? {
+    fun install(
+        view: WebView, network: Network, insets: ReaderInsets, pauseInPage: Boolean,
+        acceptsShade: (WebView) -> Boolean, setLoginShade: (Boolean) -> Unit
+    ): String? {
         val origins = network.webHosts.map { "https://$it" }.toSet()
         // Only the top-level XHS document can request the two chrome tint states.
         // No replies, JavaScript interface, navigation commands or form data.
         if (network == Network.XIAOHONGSHU &&
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(view, "chuanLoginShade", origins) { sender, message, origin, main, _ ->
-                if (!main || message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
+                if (!main || !acceptsShade(sender) || message.type != WebMessageCompat.TYPE_STRING) {
+                    return@addWebMessageListener
+                }
                 val url = sender.url.orEmpty()
                 if (origin.host != network.site(url)?.host) return@addWebMessageListener
                 when (message.data) {
@@ -89,7 +113,8 @@ internal class ReaderScripts(private val assets: AssetManager) {
             JSONObject.quote(network.id), JSONArray(origins).toString(),
             JSONObject(network.readerPaths.routes.entries.associate { it.key.name to it.value.pattern }).toString(),
             JSONObject.quote(network.readerPaths.auth.pattern),
-            insets.top.toString(), insets.bottom.toString(), readerClearance.value.toInt().toString()
+            insets.top.toString(), insets.bottom.toString(), readerClearance.value.toInt().toString(),
+            pauseInPage.toString()
         ).joinToString(",")
         val extensions = if (network == Network.XIAOHONGSHU) ",($xhsLogin),($xhsFeed)" else ""
         val source = "($script)($arguments$extensions);"

@@ -277,6 +277,29 @@ class BrowserScreenTest {
         verify(255)
     }
 
+    @Test fun slowContentWarningKeepsTheSiteInteractiveAndOffersDismissAndRetry() {
+        val loading = PageState(Network.INSTAGRAM, progress = 100, slowLoading = true)
+        ui.runOnIdle {
+            rendered = BrowserController(session, null, ui.activity.lifecycleScope, {})
+            browser.start()
+            browser.receive(loading)
+        }
+        ui.onNodeWithText("网页加载较慢").assertIsDisplayed()
+        ui.onNodeWithText("外部打开").assertDoesNotExist()
+        ui.onNodeWithTag("website").performTouchInput { click(center) }
+        ui.onNodeWithText("关闭").performClick()
+        ui.onNodeWithText("网页加载较慢").assertDoesNotExist()
+        ui.runOnIdle {
+            assertEquals(1, pageTaps)
+            assertTrue(actions.isEmpty())
+            browser.receive(loading.copy(slowLoading = false, waitingForContent = true))
+        }
+        ui.onNodeWithText("重试").assertDoesNotExist()
+        ui.runOnIdle { browser.receive(loading) }
+        ui.onNodeWithText("重试").performClick()
+        ui.runOnIdle { assertEquals(listOf(Navigation.RELOAD), actions) }
+    }
+
     @Test fun readerKeepsTheBarInPlaceAndExposesOnlyRetryOnErrors() {
         ui.runOnIdle {
             rendered = BrowserController(session, null, ui.activity.lifecycleScope, {})

@@ -2,6 +2,8 @@ package app.chuan
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Looper
+import android.os.MessageQueue
 import android.webkit.WebView
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
@@ -11,52 +13,73 @@ import androidx.webkit.WebViewFeature
 internal interface SiteWebViews {
     fun create(network: Network, profile: String? = null): WebView
     val accounts: BrowserProfiles? get() = null
+    fun activeProfile(network: Network): String? = accounts?.active(network)
     val readerScripts: ReaderScripts? get() = null
     fun reset(network: Network)
     val canMute: Boolean
-    val canRetainAccount: Boolean get() = canMute
+    val lowRam: Boolean get() = false
+    val canRetainAccount: Boolean get() = canMute && !lowRam
     fun mute(view: WebView, muted: Boolean)
+    fun onFirstDisplay() = Unit
+    fun close() = Unit
 }
 
-internal class AndroidSiteWebViews(private val activity: BrowserActivity) : SiteWebViews {
+internal class AndroidSiteWebViews(
+    private val activity: Context,
+    private val allocate: (Context) -> WebView = ::WebView
+) : SiteWebViews {
     override val readerScripts = ReaderScripts(activity.assets)
     private val prefs = activity.getSharedPreferences("browser-profiles", Context.MODE_PRIVATE)
     override val accounts = BrowserProfiles(prefs)
-    private var cleaned = false
+    private var cleanup: ProfileCleanup? = null
 
-    private fun cleanOldProfiles() {
-        if (cleaned || !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
-        // Only a new process can discard a profile used before the last sign-out.
-        val profiles = ProfileStore.getInstance()
-        val active = Network.entries.flatMap(accounts::retained).toSet()
-        val owned = Regex("chuan-browser-(${Network.entries.joinToString("|") { Regex.escape(it.id) }})-[0-9a-f-]{36}")
-        for (name in profiles.allProfileNames) {
-            if (name.matches(owned) && name !in active)
-                runCatching { profiles.deleteProfile(name) }
-        }
-        cleaned = true
+    override fun onFirstDisplay() {
+        if (cleanup != null || !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        cleanup = ProfileCleanup(accounts,
+            names = { ProfileStore.getInstance().allProfileNames },
+            delete = { ProfileStore.getInstance().deleteProfile(it) }
+        ).also { Looper.myQueue().addIdleHandler(it) }
     }
 
-    override val canMute by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO) }
-    override val canRetainAccount by lazy {
-        canMute && activity.getSystemService(ActivityManager::class.java)?.isLowRamDevice == false
+    override fun close() {
+        cleanup?.let { Looper.myQueue().removeIdleHandler(it) }
+    }
+
+    // Resolve the optional operation once. Keep the provider feature check next to the call.
+    private val nativeMute: ((WebView, Boolean) -> Unit)? by lazy {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
+            { view, muted -> WebViewCompat.setAudioMuted(view, muted) }
+        } else null
+    }
+    override val canMute get() = nativeMute != null
+    override val lowRam by lazy { activity.getSystemService(ActivityManager::class.java)?.isLowRamDevice != false }
+
+    private val multiProfile by lazy {
+        webTrace("provider") { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }
+    }
+
+    override fun activeProfile(network: Network): String {
+        if (!multiProfile) throw BrowserError("请更新 Android System WebView，以支持独立浏览会话")
+        return accounts.active(network)
     }
 
     override fun mute(view: WebView, muted: Boolean) {
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(view, muted)
+        nativeMute?.invoke(view, muted)
     }
 
     override fun create(network: Network, profile: String?): WebView {
         WebView.setWebContentsDebuggingEnabled(false)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            cleanOldProfiles()
+            accounts.checkAvailable(network)
             val name = profile ?: accounts.active(network)
-            val view = WebView(activity)
+            require(name.startsWith("chuan-browser-" + network.id + "-"))
+            ProfileCleanup.bound(name)
+            val view = webTrace("webView") { allocate(activity) }
             try {
-                WebViewCompat.setProfile(view, name)
+                webTrace("setProfile") { WebViewCompat.setProfile(view, name) }
                 return view
             } catch (failure: Exception) {
-                view.destroy()
+                runCatching { view.destroy() }
                 throw failure
             }
         }
@@ -65,7 +88,10 @@ internal class AndroidSiteWebViews(private val activity: BrowserActivity) : Site
 
     override fun reset(network: Network) {
         val name = prefs.getString(network.id, null) ?: return
+        accounts.checkAvailable(network)
+        require(name.startsWith("chuan-browser-" + network.id + "-"))
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            ProfileCleanup.bound(name)
             val profile = ProfileStore.getInstance().getProfile(name)
             accounts.forgetActive(network)
             if (profile != null) {
@@ -74,5 +100,36 @@ internal class AndroidSiteWebViews(private val activity: BrowserActivity) : Site
                 profile.webStorage.deleteAllData()
             }
         } else throw BrowserError("当前 WebView 不支持管理独立会话")
+    }
+}
+
+/** One item per idle turn. Never load a Profile merely to decide if it can be deleted. */
+internal class ProfileCleanup(
+    private val accounts: BrowserProfiles,
+    private val names: () -> List<String>,
+    private val delete: (String) -> Unit
+) : MessageQueue.IdleHandler {
+    // A profile loaded by a previous Activity is still live in this browser process.
+    companion object {
+        private val loaded = mutableSetOf<String>()
+        fun bound(name: String) { loaded.add(name) }
+        private val owned = Regex("chuan-browser-(${Network.entries.joinToString("|") { it.id }})-" +
+            "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+    }
+    private val candidates by lazy { names().filter(owned::matches).iterator() }
+
+    override fun queueIdle(): Boolean = webTrace("idleProfileCleanup") {
+        try {
+            if (!candidates.hasNext()) return@webTrace false
+            val name = candidates.next()
+            if (name !in loaded && Network.entries.none {
+                accounts.checkAvailable(it)
+                name in accounts.retained(it)
+            }) delete(name)
+            candidates.hasNext()
+        } catch (_: Exception) {
+            // Uncertain ownership or a busy provider: leave the remaining data alone.
+            false
+        }
     }
 }

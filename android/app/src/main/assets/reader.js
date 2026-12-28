@@ -1,14 +1,48 @@
-// Installed in the top-level website only. No page data is returned to the host.
-function installReader(site, origins, pagePaths, authPaths, initialTop, initialBottom, dock, installXhsLogin, installXhsFeed) {
+// Installed in the top-level website only. The readiness probe returns just a boolean.
+function installReader(site, origins, pagePaths, authPaths, initialTop, initialBottom, dock, pauseInPage = true, installXhsLogin, installXhsFeed) {
   if (window !== top || !origins.includes(location.origin)) return
   const key = Symbol.for('chuan.reader')
   if (window[key]) return
-  window[key] = true
 
   const routes = Object.entries(pagePaths).map(([kind, path]) => [kind, new RegExp(path)])
   const auth = new RegExp(authPaths)
   const layoutFor = path => routes.find(([, pattern]) => pattern.test(path))?.[0]
   const reading = () => !!layoutFor(location.pathname)
+  // A covered WebView can remain visible on screen. The host also revokes playback
+  // explicitly. Never initiate play or change the site's mute/volume preferences.
+  let hostActive = true
+  const suspended = () => pauseInPage && (!hostActive || document.hidden) && reading()
+  function pauseMedia() {
+    if (!suspended()) return
+    for (const media of document.querySelectorAll('video,audio')) {
+      if (!media.paused) media.pause()
+    }
+  }
+  if (pauseInPage) {
+    document.addEventListener('visibilitychange', pauseMedia)
+    document.addEventListener('play', event => {
+      if (suspended() && event.target instanceof HTMLMediaElement) event.target.pause()
+    }, true)
+  }
+  window[key] = Object.freeze({
+    setActive(value) {
+      if (!pauseInPage || typeof value !== 'boolean' || !reading()) return
+      hostActive = value
+      pauseMedia()
+    },
+    hasContent() {
+      if (!reading() || !document.body) return false
+      // Bounded hit tests instead of walking the feed, copying text or capturing pixels.
+      for (const y of [0.3, 0.5, 0.7]) {
+        const item = document.elementFromPoint(innerWidth / 2, innerHeight * y)
+        const content = item?.closest('video, img, canvas, article, [role=article], .note-item, p, h1, h2')
+        if (!content) continue
+        const rect = content.getBoundingClientRect()
+        if (rect.width >= 32 && rect.height >= 12) return true
+      }
+      return false
+    }
+  })
   const allowed = url => origins.includes(url.origin) && !url.username && !url.password &&
     (layoutFor(url.pathname) || auth.test(url.pathname))
   const seekBar = '#slidelist .xgplayer:not(:fullscreen) .xgplayer-controls .xgplayer-progress'
@@ -191,6 +225,7 @@ function installReader(site, origins, pagePaths, authPaths, initialTop, initialB
   let applied
   function update() {
     const kind = layoutFor(location.pathname)
+    if (kind && kind !== applied) pauseMedia()
     const css = () => common + (kind === 'VIDEO' ? videoInsets : '') +
       (kind === 'FEED' ? `html, body { scroll-padding-bottom: ${dock}px; }` : '') +
       (layouts[kind] || '')

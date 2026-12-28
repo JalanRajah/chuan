@@ -10,18 +10,23 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
 import org.json.JSONObject
 import java.util.UUID
+import java.util.WeakHashMap
 
 /** The original site key is still the active profile. Never infer login from its existence. */
 internal class BrowserProfiles(private val prefs: SharedPreferences) {
     // Key by picture content, not position or username. Another profile cannot
     // inherit a stale thumbnail when the website changes the signed-in user.
-    private val avatars = LruCache<String, ImageBitmap>(16)
-    fun clearImages() = avatars.evictAll()
+    // Workers capture the cache before dispatch. A late decode only reaches its old generation.
+    @Volatile var avatars = LruCache<String, ImageBitmap>(16)
+        private set
+    fun clearImages() {
+        avatars = LruCache(16)
+    }
 
-    private fun loadAvatar(encoded: String?): ImageBitmap? {
+    private fun loadAvatar(encoded: String?, cache: LruCache<String, ImageBitmap>): ImageBitmap? {
         if (encoded.isNullOrEmpty() || encoded.length > 20_000) return null
-        avatars.get(encoded)?.let { return it }
-        return decodeAvatar(encoded)?.also { avatars.put(encoded, it) }
+        cache.get(encoded)?.let { return it }
+        return decodeAvatar(encoded)?.also { cache.put(encoded, it) }
     }
 
     private fun fresh(site: Network) = "chuan-browser-" + site.id + "-" + UUID.randomUUID()
@@ -33,30 +38,69 @@ internal class BrowserProfiles(private val prefs: SharedPreferences) {
         prefs.getString(site.id, null), prefs.getString("pending:" + site.id, null)
     )
 
-    @SuppressLint("UseKtx")
-    private fun commit(change: SharedPreferences.Editor.() -> Unit) {
-        if (!prefs.edit().apply(change).commit()) throw BrowserError("无法保存本机配置")
+    // Main-thread profile transactions. A failed commit can still change SharedPreferences
+    // in memory. If rollback also fails, block new bindings/writes even across Activity recreation.
+    private companion object {
+        val blocked = WeakHashMap<SharedPreferences, MutableSet<Network>>()
     }
 
-    fun active(site: Network): String = prefs.getString(site.id, null)
-        ?: fresh(site).also { id -> commit { putString(site.id, id) } }
+    fun checkAvailable(site: Network) {
+        if (blocked[prefs]?.contains(site) == true) throw BrowserError("本机账号配置未保存，请重启应用后重试")
+    }
+
+    @SuppressLint("UseKtx")
+    private fun commit(site: Network, profile: String? = null, change: SharedPreferences.Editor.() -> Unit) {
+        checkAvailable(site)
+        val keys = mutableListOf(site.id, "pending:" + site.id)
+        if (profile != null) {
+            keys.add("saved:" + site.id)
+            for (field in listOf("name", "handle", "unread", "avatar", "custom")) keys.add("$field:$profile")
+        }
+        val before = if (profile == null) keys.associateWith { prefs.getString(it, null) }
+            else prefs.all.let { all -> keys.associateWith { all[it] } }
+        if (runCatching { prefs.edit().apply(change).commit() }.getOrDefault(false)) return
+        val restored = runCatching {
+            val rollback = prefs.edit()
+            for ((key, value) in before) when (value) {
+                is String -> rollback.putString(key, value)
+                is Int -> rollback.putInt(key, value)
+                is Boolean -> rollback.putBoolean(key, value)
+                null -> rollback.remove(key)
+                else -> error("Invalid profile setting")
+            }
+            rollback.commit() && prefs.all.let { all -> before.all { all[it.key] == it.value } }
+        }.getOrDefault(false)
+        if (!restored) blocked.getOrPut(prefs) { mutableSetOf() }.add(site)
+        throw BrowserError("无法保存本机配置")
+    }
+
+    fun active(site: Network): String {
+        checkAvailable(site)
+        val id = prefs.getString(site.id, null)
+            ?: fresh(site).also { id -> commit(site) { putString(site.id, id) } }
+        require(id.startsWith("chuan-browser-" + site.id + "-"))
+        return id
+    }
 
     fun target(site: Network, choice: String?): String {
+        checkAvailable(site)
         val saved = saved(site)
         if (choice != null) {
-            require(choice in saved)
+            require(choice in saved && choice.startsWith("chuan-browser-" + site.id + "-"))
             return choice
         }
         require(active(site) in saved)
-        return prefs.getString("pending:" + site.id, null) ?: fresh(site)
+        val id = prefs.getString("pending:" + site.id, null) ?: fresh(site)
+        require(id.startsWith("chuan-browser-" + site.id + "-"))
+        return id
     }
 
     fun activate(site: Network, id: String) {
         val saved = saved(site)
         val pending = "pending:" + site.id
-        require(id in saved || (id.startsWith("chuan-browser-" + site.id + "-") &&
-            active(site) in saved && prefs.getString(pending, id) == id))
-        commit {
+        require(id.startsWith("chuan-browser-" + site.id + "-"))
+        require(id in saved || (active(site) in saved && prefs.getString(pending, id) == id))
+        commit(site) {
             putString(site.id, id)
             if (id !in saved) putString(pending, id)
         }
@@ -74,9 +118,9 @@ internal class BrowserProfiles(private val prefs: SharedPreferences) {
     }
 
     /** Read-only worker step. Never create a profile or commit preferences here. */
-    fun withAvatars(list: AccountList): AccountList = list.copy(saved = list.saved.map { item ->
+    fun withAvatars(list: AccountList, cache: LruCache<String, ImageBitmap> = avatars) = list.copy(saved = list.saved.map { item ->
         if (item.avatar != null) return@map item
-        val image = loadAvatar(prefs.getString("avatar:" + item.id, null))
+        val image = loadAvatar(prefs.getString("avatar:" + item.id, null), cache)
         if (image == null) item else item.copy(avatar = image)
     })
 
@@ -84,7 +128,7 @@ internal class BrowserProfiles(private val prefs: SharedPreferences) {
         require(nickname.isNotBlank() && nickname.length <= 32)
         val id = active(site)
         val ids = saved(site)
-        commit {
+        commit(site, id) {
             // A navigation snapshot can arrive while the local nickname dialog is open.
             if (id !in ids) putString("saved:" + site.id, (ids + id).joinToString(","))
             putString("name:$id", nickname)
@@ -95,19 +139,20 @@ internal class BrowserProfiles(private val prefs: SharedPreferences) {
 
     data class Badge(val name: String, val handle: String, val photo: String?, val count: Int)
 
-    fun parseBadge(raw: String?): Badge? {
+    fun parseBadge(raw: String?, cache: LruCache<String, ImageBitmap> = avatars): Badge? {
         if (raw == null || raw.length > 24_000) return null
         val info = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         return Badge(
             info.optString("name").cleanLabel(64),
             info.optString("handle").cleanLabel(64),
-            info.optString("avatar").takeIf { loadAvatar(it) != null },
+            info.optString("avatar").takeIf { loadAvatar(it, cache) != null },
             info.optInt("unread", -1).coerceIn(-1, 100)
         )
     }
 
     // Only an explicit long press can refresh the navigation badge. No background logins.
     fun refresh(site: Network, id: String, badge: Badge?) {
+        if (blocked[prefs]?.contains(site) == true) return
         if (prefs.getString(site.id, null) != id || badge == null) return
         val (name, handle, photo, count) = badge
         val saved = saved(site)
@@ -138,7 +183,7 @@ internal class BrowserProfiles(private val prefs: SharedPreferences) {
     fun forgetActive(site: Network) {
         val id = prefs.getString(site.id, null) ?: return
         val remaining = saved(site) - id
-        commit {
+        commit(site, id) {
             remove(site.id)
             if (prefs.getString("pending:" + site.id, null) == id) remove("pending:" + site.id)
             putString("saved:" + site.id, remaining.joinToString(","))

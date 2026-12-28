@@ -1,10 +1,15 @@
 package app.chuan
 
 import android.net.Uri
+import android.net.http.SslCertificate
+import android.net.http.SslError
 import android.view.View
+import android.webkit.OfflineWebError
+import android.webkit.SslErrorHandler
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.webkit.WebChromeClient.FileChooserParams
 import android.widget.FrameLayout
 import org.junit.After
@@ -15,6 +20,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 
 /** Use the app's actual navigation and WebView callbacks with a local, network-free Android shadow. */
 @RunWith(RobolectricTestRunner::class)
@@ -371,6 +377,66 @@ class BrowserTabsTest {
         assertEquals(INSTAGRAM_LANDING, shadowOf(view).lastLoadedUrl)
         assertNull(states.last().error)
         assertEquals(View.VISIBLE, view.visibility)
+    }
+
+    @Test fun onlyTheCurrentMainFrameCanFailAndRetryUsesTheIntendedPost() {
+        val old = PostLink.parse("https://x.com/example/status/13")!!
+        val next = "https://x.com/example/status/14"
+        tabs.show(x, old)
+        val view = pane.getChildAt(0) as WebView
+        val client = view.webViewClient
+        client.onPageFinished(view, old.url)
+        assertFalse(client.shouldOverrideUrlLoading(view, request(true, next, gesture = true)))
+        client.onPageStarted(view, next, null)
+        assertEquals(old.url, view.url)
+        val denied = WebResourceResponse("text/html", "utf-8", 403, "Denied",
+            mapOf("Content-Length" to "0"), null)
+        client.onReceivedHttpError(view, request(true, old.url), denied)
+        client.onPageCommitVisible(view, old.url)
+        assertNull(states.last().error)
+        assertTrue(states.last().waitingForContent)
+        client.onReceivedHttpError(view, request(true, next), denied)
+        assertTrue(states.last().error.orEmpty().contains("403"))
+        tabs.navigate(Navigation.RELOAD)
+        assertEquals(next, shadowOf(view).lastLoadedUrl)
+    }
+
+    @Test fun anOfficialChallengeBodyDoesNotGetReplacedByALocalError() {
+        tabs.show(x)
+        val view = pane.getChildAt(0) as WebView
+        val client = view.webViewClient
+        client.onReceivedHttpError(view, request(true), WebResourceResponse(
+            "text/html", "utf-8", 403, "Denied", mapOf("content-length" to "81"), null))
+        client.onPageCommitVisible(view, x.home)
+        assertEquals(View.VISIBLE, view.visibility)
+        assertNull(states.last().error)
+        assertFalse(states.last().waitingForContent)
+    }
+
+    @Test @Suppress("DEPRECATION")
+    fun aRateLimitCannotBeOverwrittenAndCertificateFailuresNeverProceed() {
+        tabs.show(x)
+        val view = pane.getChildAt(0) as WebView
+        val client = view.webViewClient
+        client.onReceivedHttpError(view, request(true), WebResourceResponse(
+            "text/html", "utf-8", 429, "Too Many Requests", emptyMap(), null))
+        val limited = states.last().error
+        assertTrue(limited.orEmpty().contains("429"))
+        client.onReceivedError(view, request(true), OfflineWebError(WebViewClient.ERROR_CONNECT))
+        client.onPageFinished(view, x.home)
+        assertEquals(limited, states.last().error)
+        assertEquals(0, shadowOf(view).reloadInvocations)
+
+        tabs.navigate(Navigation.RELOAD)
+        val handler = Shadow.newInstanceOf(SslErrorHandler::class.java)
+        val probe = shadowOf(handler)
+        val expired = SslError(SslError.SSL_EXPIRED, SslCertificate("expired", "test", "", ""), x.home)
+        client.onReceivedSslError(view, handler, expired)
+        assertTrue(probe.wasCancelCalled())
+        assertFalse(probe.wasProceedCalled())
+        client.onReceivedError(view, request(true), OfflineWebError(WebViewClient.ERROR_FAILED_SSL_HANDSHAKE))
+        assertEquals("无法建立安全连接", states.last().error)
+        assertEquals(View.INVISIBLE, view.visibility)
     }
 
     private fun request(

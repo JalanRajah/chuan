@@ -1,9 +1,14 @@
 package app.chuan
 
 import android.annotation.SuppressLint
+import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
@@ -14,67 +19,121 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** One visible website at a time. Each tab keeps its history, scroll position and profile. */
+/** Only the selected, uncovered tab can hold media and input privileges. UI thread only. */
 internal class BrowserTabs(
-    private val activity: BrowserActivity,
+    private val activity: BrowserWindow,
     private val pane: FrameLayout,
-    private val views: SiteWebViews = AndroidSiteWebViews(activity),
+    private val views: SiteWebViews = AndroidSiteWebViews(pane.context),
+    private val experiments: WebExperiments = WebExperiments(),
     private val notify: (PageState) -> Unit
 ) : WebSession, AccountSessions {
     private val pages = mutableMapOf<Network, Tab>()
-    // One previous account across the entire app. It keeps its original isolated
-    // WebView, never shares a navigation stack and is always hidden and muted.
-    private class Previous(val profile: String, val tab: Tab)
-    private var previous: Previous? = null
+    // A spare never changes its binding or shares a history stack with the new account.
+    private var previous: Tab? = null
     private var current: Tab? = null
+    private var selected = Network.entries.first()
     private var paused = false
+    private var stopped = false
     private var covered = false
+    private var destroyed = false
+    private var selection = 0L
     private var accountRequest = 0L
     private var imageJob: Job? = null
+    private var badgeJob: Job? = null
     private var insets = ReaderInsets()
+    private val handler = Handler(Looper.getMainLooper())
+
+    // Never retain a URL with tracking, a form, or a login redirect across instances.
+    private data class Restore(val profile: String?, val post: PostLink?)
+    private val retired = mutableMapOf<Network, Restore>()
+    private val lastRecovery = mutableMapOf<Pair<Network, String>, Long>()
+    private var recovery: Runnable? = null
 
     fun setInsets(value: ReaderInsets) {
         if (insets == value) return
         insets = value
-        pages.values.forEach { it.updatePlayerInsets() }
-        previous?.tab?.updatePlayerInsets()
+        current?.updatePlayerInsets()
     }
-
-    private var selected = Network.entries.first()
-    private var selectedPost: PostLink? = null
 
     override fun show(network: Network, post: PostLink?) {
         require(post == null || post.network == network)
+        if (destroyed) return
+        cancelRecovery()
+        cancelAccountRead()
+        retiredForPressure = false
         selected = network
-        selectedPost = post
+        val request = traceSelection(current?.network, network) { ++selection }
+        // Revoke the old page before even resolving or constructing a cold destination.
+        if (current?.network != network) hide()
+        var target = post
+        var profile: String? = null
         try {
-            val next = pages.getOrPut(network) { Tab(network) }
-            val old = current
-            current = next
-            if (old !== next) old?.sync()
-            if (post != null || !next.started) next.load(post?.url ?: network.home)
-            else {
-                next.sync()
-                next.publish()
+            profile = webTrace("activeProfile") { views.activeProfile(network) }
+            val saved = retired.remove(network)
+            if (target == null && saved?.profile == profile) target = saved?.post
+            val existing = pages[network]?.takeIf { it.profile == profile }
+            if (existing == null) {
+                pages[network]?.dispose()
+                if (experiments.limitLowRam && views.lowRam) trimHidden(keep = 1)
+            }
+            val tab = existing ?: createTab(network, profile)
+            if (request != selection || destroyed) {
+                if (existing == null) tab.dispose()
+                return
+            }
+            pages[network] = tab
+            current = tab
+            tab.lastSelection = request
+            if (post != null || !tab.started) tab.load(target?.url ?: network.home)
+            else webTrace(when {
+                tab.document.waitingForContent -> "reuseLoading"
+                tab.document.error.isNotEmpty() -> "reuseError"
+                else -> "reuseReady"
+            }) {
+                tab.sync()
+                tab.publish()
             }
         } catch (failure: Exception) {
-            hide()
-            val reason = (failure as? BrowserError)?.message ?: "无法打开网站，请更新 Android System WebView 后重试"
-            notify(PageState(network, progress = 100, error = reason))
+            if (request != selection || destroyed) return
+            current?.dispose()
+            retired[network] = Restore(profile, target)
+            unavailable(network, failure)
+        }
+    }
+
+    private fun unavailable(network: Network, failure: Exception) {
+        val reason = (failure as? BrowserError)?.message ?: "无法打开网站，请更新 Android System WebView 后重试"
+        notify(PageState(network, progress = 100, error = reason))
+    }
+
+    private fun createTab(network: Network, profile: String?): Tab {
+        val scripts = views.readerScripts
+        val view = webTrace("create") { views.create(network, profile) }
+        // Own the bound WebView before running any setting, script or attachment that can fail.
+        val tab = Tab(network, profile, view, scripts)
+        try {
+            webTrace("configure") { tab.configure() }
+            return tab
+        } catch (failure: Exception) {
+            tab.dispose()
+            throw failure
         }
     }
 
     override fun cover(covered: Boolean) {
-        if (this.covered == covered) return
-        if (!covered) cancelAccountRead()
+        if (destroyed || this.covered == covered) return
+        cancelRecovery()
+        cancelAccountRead()
         this.covered = covered
-        current?.sync()
+        if (!covered && !paused && retiredForPressure) show(network = selected) else current?.sync()
     }
 
     private fun cancelAccountRead() {
         accountRequest++
         imageJob?.cancel()
         imageJob = null
+        badgeJob?.cancel()
+        badgeJob = null
     }
 
     override fun readAccounts(network: Network, update: (AccountList) -> Unit) {
@@ -83,17 +142,22 @@ internal class BrowserTabs(
         val request = accountRequest
         val saved = profiles.list(network)
         update(saved)
+        val cache = profiles.avatars
         val tab = current?.takeIf { it.network == network } ?: return
-        fun valid() = request == accountRequest && current === tab && covered
+        val attempt = tab.document.attempt
+        fun valid() = request == accountRequest && current === tab && covered && !paused && !stopped &&
+            saved.active == tab.profile && attempt == tab.document.attempt && tab.live
+        if (!valid()) return
         fun loadPictures(rows: AccountList) {
             imageJob?.cancel()
             if (rows.saved.none { it.avatar == null }) return
             imageJob = activity.lifecycleScope.launch {
-                val result = withContext(Dispatchers.Default) { profiles.withAvatars(rows) }
+                val result = withContext(Dispatchers.Default) { profiles.withAvatars(rows, cache) }
                 if (valid() && result != rows) update(result)
             }
         }
         loadPictures(saved)
+        if (tab.document.waitingForContent) return
         val url = tab.view.url ?: return
         if (!network.isReadingPage(url) || tab.document.error.isNotEmpty() || tab.document.loginVisible) return
         // Let the local list open independently of the site's navigation badge.
@@ -101,9 +165,9 @@ internal class BrowserTabs(
             if (!valid() || tab.view.url != url) return@postOnAnimation
             views.readerScripts?.readAccount(tab.view, network) { raw ->
                 if (!valid()) return@readAccount
-                activity.lifecycleScope.launch {
-                    val badge = withContext(Dispatchers.Default) { profiles.parseBadge(raw) } ?: return@launch
-                    if (!valid() || tab.view.url != url) return@launch
+                badgeJob = activity.lifecycleScope.launch {
+                    val badge = withContext(Dispatchers.Default) { profiles.parseBadge(raw, cache) } ?: return@launch
+                    if (!valid() || tab.view.url != url || !tab.document.reading) return@launch
                     profiles.refresh(network, saved.active, badge)
                     val refreshed = profiles.list(network)
                     if (refreshed != saved) {
@@ -116,47 +180,86 @@ internal class BrowserTabs(
     }
 
     override fun saveCurrent(network: Network, nickname: String): AccountList {
-        require(network == current?.network)
         val profiles = requireNotNull(views.accounts)
+        require(network == current?.network && current?.profile == profiles.active(network))
         profiles.save(network, nickname)
         cancelAccountRead()
         return profiles.list(network)
     }
 
     override fun switchAccount(network: Network, id: String?) {
-        require(network == selected && covered)
+        require(!destroyed && network == selected && covered && !paused && !stopped)
         val profiles = requireNotNull(views.accounts)
         val target = profiles.target(network, id)
         val outgoing = profiles.active(network)
+        require(current == null || current?.profile == outgoing)
         if (outgoing == target) return
+        cancelAccountRead()
         val cached = previous?.takeIf {
-            it.profile == target && it.tab.network == network && it.tab.canRetain()
-        }?.tab
-        // Only retire the current page once binding and activation have succeeded.
-        val replacement = cached ?: Tab(network, target)
+            it.profile == target && it.network == network && it.canRetain()
+        }
+        // A non-matching spare cannot survive this transaction. Free its slot before allocation.
+        if (cached == null) releasePrevious()
+        val replacement = cached ?: createTab(network, target)
         try {
             profiles.activate(network, target)
         } catch (failure: Exception) {
             if (cached == null) replacement.dispose()
             throw failure
         }
-        if (cached != null) previous = null else releasePrevious()
+        previous = null
         hide()
+        retired.remove(network)
         pages.put(network, replacement)?.let { old ->
-            if (old.canRetain()) previous = Previous(outgoing, old) else old.dispose()
+            if (old.profile == outgoing && old.canRetain()) previous = old else old.dispose()
         }
         show(network)
     }
 
-    fun releasePrevious() {
-        val old = previous ?: return
-        previous = null
-        old.tab.dispose()
+    private fun releasePrevious() {
+        previous?.dispose()
     }
 
-    fun trimMemory() {
+    private fun trimHidden(keep: Int = 0, force: Boolean = false) {
+        val hidden = pages.values.filter { it !== current }.sortedBy { it.lastSelection }
+        // Preserve a sign-in, verification or focused editor across routine backgrounding.
+        hidden.filter { force || !it.isProtected }.take((hidden.size - keep).coerceAtLeast(0))
+            .forEach { it.retire() }
+    }
+
+    private val backgroundTrim = Runnable {
+        if (!destroyed && stopped) trimHidden()
+    }
+
+    fun stopped(value: Boolean) {
+        if (destroyed || stopped == value) return
+        stopped = value
+        handler.removeCallbacks(backgroundTrim)
+        if (value) {
+            pause(true)
+            trimMemory()
+            handler.postDelayed(backgroundTrim, 30_000L)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun trimMemory(level: Int = ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+        if (destroyed) return
+        cancelAccountRead()
         releasePrevious()
         views.accounts?.clearImages()
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+                trimHidden(force = true)
+                if (stopped && level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+                    current?.retire()
+                }
+            }
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> Unit
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> trimHidden(force = true)
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> pages.values
+                .filter { it !== current && !it.isProtected }.minByOrNull { it.lastSelection }?.retire()
+        }
     }
 
     private fun hide() {
@@ -166,86 +269,143 @@ internal class BrowserTabs(
     }
 
     fun pause(value: Boolean) {
+        if (destroyed) return
+        if (!value) stopped(false)
+        if (paused == value) return
         paused = value
-        current?.sync()
+        if (paused) {
+            cancelAccountRead()
+            cancelRecovery()
+        }
+        val tab = current
+        if (tab == null && !paused && !covered && retiredForPressure) show(selected) else tab?.sync()
     }
+
+    private var retiredForPressure = false
 
     override fun back(): Boolean {
         val tab = current ?: return false
         if (covered || !tab.view.canGoBack()) return false
-        tab.view.goBack()
+        tab.history(-1)
         return true
     }
 
     override fun navigate(action: Navigation) {
+        if (destroyed || action == Navigation.OPEN_EXTERNAL) return
+        cancelRecovery()
         val tab = current
-        if (action == Navigation.OPEN_EXTERNAL) return
         if (tab == null) {
-            show(selected, if (action == Navigation.RELOAD) selectedPost else null)
+            if (action == Navigation.HOME) retired.remove(selected)
+            show(selected)
             return
         }
-        val view = tab.view
         when (action) {
-            Navigation.BACK -> if (view.canGoBack()) view.goBack()
-            Navigation.FORWARD -> if (view.canGoForward()) view.goForward()
+            Navigation.BACK -> if (tab.view.canGoBack()) tab.history(-1)
+            Navigation.FORWARD -> if (tab.view.canGoForward()) tab.history(1)
             Navigation.HOME -> tab.load(tab.network.home)
-            Navigation.RELOAD -> {
-                val url = view.url.orEmpty()
-                val site = tab.network.readerSite(url)
-                // The form opens inside Instagram's site. Reloading its route as a document can fail.
-                if (site == null) {
-                    tab.load(tab.network.home)
-                } else if (tab.network == Network.INSTAGRAM &&
-                    (url == "${INSTAGRAM_LANDING}accounts/login/" || site.isReelsLogin())) {
-                    tab.load(INSTAGRAM_LANDING)
-                } else {
-                    tab.document.start(url)
-                    tab.sync()
-                    tab.publish()
-                    view.reload()
-                }
-            }
+            Navigation.RELOAD -> tab.retry()
             Navigation.OPEN_EXTERNAL -> Unit
         }
     }
 
     override fun reset(network: Network) {
-        if (previous?.tab?.network == network) releasePrevious()
-        if (current?.network == network) hide()
-        pages.remove(network)?.dispose()
+        if (destroyed) return
+        if (selected == network) {
+            cancelRecovery()
+            cancelAccountRead()
+            retiredForPressure = false
+        }
+        retired.remove(network)
+        if (previous?.network == network) releasePrevious()
+        pages[network]?.dispose()
         views.reset(network)
     }
 
     fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        cancelRecovery()
         cancelAccountRead()
-        current = null
+        handler.removeCallbacks(backgroundTrim)
         releasePrevious()
-        pages.values.forEach { it.dispose() }
-        pages.clear()
+        pages.values.toList().forEach { it.dispose() }
+        retired.clear()
+        views.accounts?.clearImages()
+        views.close()
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private inner class Tab(val network: Network, profile: String? = null) : WebViewClient() {
-        val view = views.create(network, profile)
+    private fun cancelRecovery() {
+        recovery?.let(handler::removeCallbacks)
+        recovery = null
+    }
+
+    private fun scheduleRecovery(network: Network, profile: String) {
+        val key = network to profile
+        val next = Runnable {
+            recovery = null
+            if (destroyed || paused || stopped || covered || selected != network || current != null ||
+                retired[network]?.profile != profile) return@Runnable
+            if (runCatching { views.activeProfile(network) }.getOrNull() != profile) return@Runnable
+            val now = SystemClock.elapsedRealtime()
+            lastRecovery.entries.removeAll { now - it.value >= 60_000L }
+            if (key in lastRecovery) return@Runnable
+            lastRecovery[key] = now
+            releasePrevious()
+            trimHidden()
+            show(network)
+        }
+        recovery = next
+        handler.post(next)
+    }
+
+    private inner class Tab(
+        val network: Network,
+        val profile: String?,
+        val view: WebView,
+        private val scripts: ReaderScripts?
+    ) : WebViewClient() {
+        var live = true
+            private set
         var started = false
             private set
+        var lastSelection = 0L
         val document = DocumentLoad(network)
+        private val observation = PageObservation(
+            pane, view, document, handler,
+            scripts?.let { reader -> { result -> reader.probe(view, network, result) } },
+            { kind ->
+                activity.markDisplayed(kind)
+                views.onFirstDisplay()
+            }, ::publish
+        )
         private val initialInsets = insets
         private var appliedInsets = initialInsets
-        private val commitScript: String?
+        private var commitScript: String? = null
+        private var removeObserver: (() -> Unit)? = null
+        private var pauseInPage = true
         private var resumed: Boolean? = null
+        private var hadEditor = false
+        private val active get() = live && current === this && document.error.isEmpty() && !paused && !stopped && !covered
+        val isProtected get() = hadEditor || (document.error.isEmpty() && !document.inspectContent)
 
         fun canRetain(): Boolean {
-            if (!views.canRetainAccount || document.waitingForContent || document.error.isNotEmpty() ||
-                document.loginVisible) return false
-            val site = network.site(view.url.orEmpty()) ?: return false
-            return when (network.readerLayout(site.encodedPath)) {
-                PageLayout.FEED, PageLayout.VIDEO, PageLayout.DETAIL -> true
-                PageLayout.SAFE, null -> false
+            if (!live || !started || document.waitingForContent || document.error.isNotEmpty() ||
+                isProtected || link != null) return false
+            // A provider error after activation must not strand the outgoing view outside the map.
+            return try {
+                views.canRetainAccount && view.url?.substringBefore('#') == document.address
+            } catch (_: RuntimeException) {
+                false
             }
         }
 
-        init {
+        @SuppressLint("SetJavaScriptEnabled")
+        fun configure() {
+            val canMute = views.canMute
+            if (canMute) views.mute(view, true)
+            // A site-specific rollback must never remove the last playback safeguard.
+            pauseInPage = !canMute || network.id !in experiments.disableScriptPause
+            if (BuildConfig.TRACE_NAVIGATION) removeObserver = WebKitHooks.observe(view)
             view.isSaveEnabled = false
             view.visibility = View.INVISIBLE
             if (network == Network.DOUYIN) view.setBackgroundColor(Color.rgb(22, 24, 35))
@@ -262,7 +422,7 @@ internal class BrowserTabs(
                 loadsImagesAutomatically = true
                 // Let Reels and the X player start inline. Only relax the gesture requirement
                 // where hidden tabs can be muted independently.
-                mediaPlaybackRequiresUserGesture = !views.canMute
+                mediaPlaybackRequiresUserGesture = !canMute
                 builtInZoomControls = true
                 displayZoomControls = false
                 allowFileAccess = false
@@ -274,17 +434,26 @@ internal class BrowserTabs(
             // The reader never launches the Android share or upload surfaces.
             view.setDownloadListener { _, _, _, _, _ -> }
             view.setOnLongClickListener {
-                view.hitTestResult.type != WebView.HitTestResult.EDIT_TEXT_TYPE && network.isReadingPage(view.url.orEmpty())
+                live && view.hitTestResult.type != WebView.HitTestResult.EDIT_TEXT_TYPE &&
+                    network.isReadingPage(view.url.orEmpty())
             }
-            commitScript = views.readerScripts?.install(view, network, initialInsets) { visible ->
-                document.loginVisible = visible
-                publish()
+            commitScript = webTrace("installReader") {
+                scripts?.install(view, network, initialInsets, pauseInPage, ::owns) { visible ->
+                    if (!live || document.error.isNotEmpty()) return@install
+                    if (view.url?.substringBefore('#') != document.address) return@install
+                    document.loginVisible = visible
+                    publish()
+                }
             }
             view.webViewClient = this
             view.webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, value: Int) {
+                    if (!owns(view) || document.error.isNotEmpty() || document.progress == value) return
                     document.updateProgress(value)
-                    publish()
+                    if (active && !progressPosted) {
+                        progressPosted = true
+                        Choreographer.getInstance().postFrameCallback(progressFrame)
+                    }
                 }
 
                 override fun onConsoleMessage(message: ConsoleMessage) = true
@@ -294,17 +463,18 @@ internal class BrowserTabs(
                     filePathCallback: ValueCallback<Array<Uri>>,
                     fileChooserParams: FileChooserParams
                 ): Boolean {
-                    filePathCallback.onReceiveValue(null)
+                    if (owns(webView)) filePathCallback.onReceiveValue(null)
                     return true
                 }
 
                 override fun onShowCustomView(custom: View, callback: CustomViewCallback) {
-                    if (current === this@Tab && !covered && !paused) activity.enterFullscreen(custom, callback)
+                    if (!live) return
+                    if (active) activity.enterFullscreen(this@Tab, custom, callback)
                     else callback.onCustomViewHidden()
                 }
 
                 override fun onHideCustomView() {
-                    if (current === this@Tab) activity.leaveFullscreen()
+                    if (live) activity.leaveFullscreen(this@Tab)
                 }
             }
             pane.addView(view, FrameLayout.LayoutParams(
@@ -312,117 +482,262 @@ internal class BrowserTabs(
             ))
         }
 
-        fun load(url: String) {
-            started = true
-            document.start(url)
-            sync()
-            view.loadUrl(url)
-            publish()
+        private fun owns(sender: WebView) = live && sender === view
+
+        private var progressPosted = false
+        private val progressFrame = Choreographer.FrameCallback {
+            progressPosted = false
+            if (active) publish()
+        }
+
+        private fun cancelProgress() {
+            if (progressPosted) Choreographer.getInstance().removeFrameCallback(progressFrame)
+            progressPosted = false
+        }
+
+        fun load(url: String, reload: Boolean = false, redirect: Boolean = false) {
+            if (!live) return
+            link = null
+            if (redirect) document.redirect(url, get = true) else document.start(url)
+            try {
+                sync()
+                if (!live) return
+                publish()
+                if (!live) return
+                webTrace(if (reload) "reload" else "loadUrl") {
+                    if (reload) view.reload() else view.loadUrl(url)
+                }
+                if (live) started = true
+            } catch (failure: Exception) {
+                broken(failure)
+            }
+        }
+
+        private fun broken(failure: Exception) {
+            if (!live) return
+            val visible = current === this
+            if (pages[network] === this) retired[network] = restore()
+            dispose()
+            if (visible) unavailable(network, failure)
+        }
+
+        fun retry() {
+            // A failed, pending or ambiguous request must never reload a stale page or submit a form.
+            val target = document.retryUrl
+            val same = document.canReopen && view.url == target
+            load(target, reload = same)
+        }
+
+        fun history(offset: Int) {
+            // Same-document history changes may never get an onPageStarted callback.
+            if (document.error.isNotEmpty()) {
+                val entries = view.copyBackForwardList()
+                val url = entries.getItemAtIndex(entries.currentIndex + offset)?.url ?: return
+                if (network.readerSite(url) == null) return
+                document.start(url, fromApp = false)
+                sync()
+                if (!live) return
+                publish()
+            }
+            view.goBackOrForward(offset)
         }
 
         fun sync() {
-            val shown = current === this && document.error.isEmpty()
-            val active = shown && !paused && !covered
-            view.visibility = if (shown) View.VISIBLE else View.INVISIBLE
-            if (resumed == active) return
-            resumed = active
-            view.importantForAccessibility = if (active) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            if (views.canMute) views.mute(view, !active)
-            if (active) view.onResume()
-            else {
-                view.clearFocus()
-                view.onPause()
+            if (!live) return
+            try {
+                applyPermissions()
+            } catch (failure: RuntimeException) {
+                // If this provider cannot revoke audio, do not keep the old player alive.
+                broken(failure)
             }
+        }
+
+        private fun applyPermissions() {
+            val shown = current === this && document.error.isEmpty()
+            val allow = active
+            if (resumed != allow) {
+                resumed = allow
+                if (allow) {
+                    updatePlayerInsets()
+                    view.visibility = View.VISIBLE
+                    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    view.onResume()
+                    if (started) syncMedia()
+                    if (views.canMute) views.mute(view, false)
+                } else {
+                    if (views.canMute) views.mute(view, true)
+                    activity.leaveFullscreen(this)
+                    cancelProgress()
+                    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    if (view.hasFocus()) hadEditor = view.hitTestResult?.type == WebView.HitTestResult.EDIT_TEXT_TYPE
+                    view.clearFocus()
+                    if (started) syncMedia()
+                    view.onPause()
+                }
+            }
+            view.visibility = if (shown) View.VISIBLE else View.INVISIBLE
+            observation.update(allow)
+        }
+
+        private fun syncMedia() {
+            if (live && pauseInPage) scripts?.media(view, network, active)
         }
 
         fun publish() {
-            if (current === this) notify(document.state(view.url.orEmpty(), view.canGoBack(), view.canGoForward()))
+            if (!live) return
+            if (previous === this && !canRetain()) {
+                // Avoid destroying a view synchronously inside its own provider callback.
+                handler.post { if (previous === this && !canRetain()) dispose() }
+            }
+            if (current !== this || pages[network] !== this) return
+            cancelProgress()
+            observation.update(active)
+            val address = document.address ?: view.url.orEmpty()
+            val state = document.state(address, view.canGoBack(), view.canGoForward())
+            notify(if (observation.slow) state.copy(slowLoading = true) else state)
         }
 
-        fun dispose() {
-            pane.removeView(view)
-            view.stopLoading()
-            view.destroy()
+        fun retire() {
+            if (!live) return
+            val selectedPage = current === this
+            if (selectedPage) retiredForPressure = !hadEditor && document.canReopen
+            if (pages[network] === this) retired[network] = restore()
+            dispose()
+            if (selectedPage && !retiredForPressure) {
+                notify(PageState(network, progress = 100, error = "后台页面已释放，请重新进入网站"))
+            }
         }
+
+        private fun restore() = Restore(profile, PostLink.parse(document.retryUrl))
+
+        fun dispose(rendererGone: Boolean = false) {
+            if (!live) return
+            live = false
+            link = null
+            commitScript = null
+            document.discardAddresses()
+            observation.deactivate()
+            cancelProgress()
+            if (current === this) {
+                current = null
+                cancelAccountRead()
+            }
+            if (previous === this) previous = null
+            if (pages[network] === this) pages.remove(network)
+            webTrace(if (rendererGone) "rendererGone" else "destroy") {
+                // After renderer death, remove and destroy without querying the WebView or its client.
+                if (!rendererGone) runCatching { if (views.canMute) views.mute(view, true) }
+                if (!rendererGone) runCatching { removeObserver?.invoke() }
+                removeObserver = null
+                runCatching { activity.leaveFullscreen(this, notifyOwner = !rendererGone) }
+                if (!rendererGone && resumed != false) runCatching { view.onPause() }
+                runCatching { pane.removeView(view) }
+                if (!rendererGone) runCatching { view.stopLoading() }
+                runCatching { view.destroy() }
+            }
+        }
+
+        private var link: String? = null
+        private var linkIsGet = false
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (!owns(view)) return true
             if (!request.isForMainFrame) return request.url.scheme != "https"
+            if (document.error.isNotEmpty()) return true
             val url = request.url.toString()
             val site = network.readerSite(url) ?: return true
-            if (!request.isRedirect) return false
+            if (!request.isRedirect) {
+                // This may be a same-document jump or be cancelled. Wait for a real start.
+                link = url.substringBefore('#')
+                linkIsGet = request.method == "GET"
+                return false
+            }
+            link = null
             // Direct loads of the Reels login redirect can return an empty 429.
             if (network == Network.INSTAGRAM && document.openingHome &&
                 request.method == "GET" && !request.hasGesture() && site.isReelsLogin()) {
-                load(INSTAGRAM_LANDING)
+                load(INSTAGRAM_LANDING, redirect = true)
                 return true
             }
-            // Redirect errors can arrive before onPageStarted or a change to view.url.
-            document.start(url, fromApp = false)
+            document.redirect(url, get = request.method == "GET")
+            publish()
             return false
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            // Provider worker thread. Never access tab or activity state here.
             if (!request.isForMainFrame || network.readerSite(request.url.toString()) != null) return null
             return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
         }
 
-        private fun reportFailure(message: String) {
-            document.fail(message)
+        private fun reportFailure(message: String, restricted: Boolean = false) {
+            link = null
+            document.fail(message, restricted)
             sync()
             publish()
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            if (!owns(view)) return
             if (network.readerSite(url) == null) {
                 view.stopLoading()
-                return reportFailure("仅支持浏览帖子")
+                return reportFailure("仅支持浏览帖子", restricted = true)
             }
-            document.pageStarted(url)
+            val observed = link == url.substringBefore('#')
+            link = null
+            if (observed) document.start(url, fromApp = false, get = linkIsGet)
+            if (!document.pageStarted(url)) return
+            hadEditor = false
             sync()
             publish()
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) {
-            // A site's history.pushState can change sections without another document request.
-            if (url == view.url && network.site(url) != null && network.readerSite(url) == null) {
-                return reportFailure("仅支持浏览帖子")
+            if (!owns(view) || url != view.url) return
+            if (network.site(url) != null && network.readerSite(url) == null) {
+                return reportFailure("仅支持浏览帖子", restricted = true)
             }
-            // Insets may have changed on a login form that now switches back to a player.
+            if (!document.history(url)) return
+            link = null
+            syncMedia()
             updatePlayerInsets()
             publish()
+            if (observation.slow) observation.checkLateContent()
         }
 
         fun updatePlayerInsets() {
-            if (appliedInsets == insets) return
+            if (!active || appliedInsets == insets) return
             val page = network.site(view.url.orEmpty()) ?: return
             if (network.readerLayout(page.encodedPath) != PageLayout.VIDEO) return
             appliedInsets = insets
             view.evaluateJavascript(
-                "document.documentElement?.style.setProperty('--chuan-top', '${insets.top}px');" +
-                    "document.documentElement?.style.setProperty('--chuan-bottom', '${insets.bottom}px')", null
+                "document.documentElement?.style.setProperty('--chuan-top', '" + insets.top + "px');" +
+                    "document.documentElement?.style.setProperty('--chuan-bottom', '" + insets.bottom + "px')", null
             )
         }
 
-        override fun onPageCommitVisible(view: WebView, url: String) {
-            commitScript?.let { view.evaluateJavascript(it, null) }
-            // The initial stylesheet already reserves the right space unless the system bars changed.
-            appliedInsets = initialInsets
-            updatePlayerInsets()
-            document.visible(url, view.url, finished = false)
-            publish()
-        }
+        override fun onPageCommitVisible(view: WebView, url: String) = visible(view, url, finished = false)
 
-        override fun onPageFinished(view: WebView, url: String) {
-            commitScript?.let { view.evaluateJavascript(it, null) }
-            document.visible(url, view.url, finished = true)
-            publish()
+        override fun onPageFinished(view: WebView, url: String) = visible(view, url, finished = true)
+
+        private fun visible(view: WebView, url: String, finished: Boolean) {
+            val first = document.waitingForContent
+            if (!owns(view) || !document.visible(url, view.url, finished)) return
+            webTrace(if (finished) "pageFinished" else "commitVisible") {
+                link = null
+                if (first) {
+                    commitScript?.let { view.evaluateJavascript(it, null) }
+                    syncMedia()
+                }
+                if (first || !finished) appliedInsets = initialInsets
+                updatePlayerInsets()
+                publish()
+                if (finished) observation.checkLateContent()
+            }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
-            // Chromium may also report a generic network failure after an empty HTTP response.
-            if (!request.isForMainFrame || document.error.isNotEmpty() ||
-                !document.matches(request.url.toString(), view.url)) return
+            if (!owns(view) || !request.isForMainFrame || !document.matches(request.url.toString(), view.url)) return
             reportFailure(when (failure.errorCode) {
                 ERROR_TIMEOUT -> "连接超时，请稍后重试"
                 ERROR_FAILED_SSL_HANDSHAKE -> "无法建立安全连接"
@@ -431,22 +746,21 @@ internal class BrowserTabs(
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-            if (!request.isForMainFrame || !document.matches(request.url.toString(), view.url)) return
-            network.emptyResponseError(response.statusCode, response.responseHeaders)?.let(::reportFailure)
+            if (!owns(view) || !request.isForMainFrame || !document.matches(request.url.toString(), view.url)) return
+            document.receivedHttpError()
+            network.emptyResponseError(response.statusCode, response.responseHeaders)?.let { reportFailure(it) }
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-            if (current === this) {
-                if (!paused) activity.showMessage("网页已关闭，请重新打开")
-                notify(network.summary("", false, false, 100, "网页已关闭，请重新打开"))
-                selectedPost = PostLink.parse(document.destination)
-                current = null
-                activity.leaveFullscreen()
+            if (!owns(view)) return true
+            val visible = current === this
+            val recover = experiments.recoverRenderer && active && document.canReopen && !detail.didCrash()
+            if (pages[network] === this) retired[network] = restore()
+            dispose(rendererGone = true)
+            if (visible) {
+                notify(PageState(network, progress = 100, error = "网页已关闭，请重新打开"))
+                if (recover && profile != null) scheduleRecovery(network, profile)
             }
-            if (pages[network] === this) pages.remove(network)
-            if (previous?.tab === this) previous = null
-            pane.removeView(view)
-            view.destroy()
             return true
         }
     }

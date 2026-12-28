@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chuan · per-site script rollback</title>
+<body>
+<pre id="result">Running…</pre>
+<article style="position:fixed;inset:0"><audio></audio></article>
+<script src="../../main/assets/reader.js"></script>
+<script>
+  const result = document.querySelector('#result')
+  let checks = 0
+  function check(value, message) {
+    if (!value) throw Error(message)
+    checks++
+  }
+  try {
+    let login, feed
+    const routes = { FEED: '^' + location.pathname.replace(/[.]/g, '\\.') + '$' }
+    const media = document.querySelector('audio')
+    let calls = 0
+    Object.defineProperty(media, 'paused', { value: false })
+    media.pause = () => calls++
+    installReader('xhs', [location.origin], routes, '^/login$', 0, 0, 0, false,
+      () => ({ setEnabled(value) { login = value } }),
+      () => ({ setEnabled(value) { feed = value } }))
+    const reader = window[Symbol.for('chuan.reader')]
+    check(login && feed, 'XHS extensions are still connected')
+    check(reader.hasContent(), 'Content checks remain enabled')
+    reader.setActive(false)
+    check(calls === 0, 'No script pause on cover')
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    check(calls === 0, 'No script pause on visibility change')
+    media.dispatchEvent(new Event('play'))
+    check(calls === 0, 'No script play interception')
+    delete document.hidden
+    result.textContent = checks + ' passed'
+  } catch (error) {
+    result.textContent = 'Failed: ' + error.message
+  }
+</script>
+</body>
+</html>

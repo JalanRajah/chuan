@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +36,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 
 private val day = lightColorScheme(
     primary = Color(0xFF205BF1),
@@ -93,7 +91,7 @@ fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier)
                     val state = controller.page
                     when {
                         state.error != null -> LoadError(state, controller)
-                        state.waitingForContent -> WaitingForPage(state.network, controller)
+                        state.waitingForContent || state.slowLoading -> WaitingForPage(state, controller)
                         state.progress in 1..99 -> LinearProgressIndicator(
                             progress = { state.progress / 100f },
                             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp),
@@ -132,18 +130,16 @@ private fun BoxScope.SystemBarShades(insets: WindowInsets) {
 }
 
 @Composable
-private fun BoxScope.WaitingForPage(network: Network, controller: BrowserController) {
-    var slow by remember(network) { mutableStateOf(false) }
-    LaunchedEffect(network) {
-        delay(12_000)
-        slow = true
-    }
+private fun BoxScope.WaitingForPage(state: PageState, controller: BrowserController) {
     // Leave the website visible while waiting. Some sign-in flows involve multiple redirects.
-    if (slow) {
+    if (state.slowLoading) {
+        var dismissed by remember(state.network) { mutableStateOf(false) }
+        if (dismissed) return
         Surface(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(), tonalElevation = 3.dp) {
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("网页加载较慢", Modifier.weight(1f), fontSize = 14.sp)
                 TextButton(onClick = { controller.navigate(Navigation.RELOAD) }) { Text("重试") }
+                TextButton(onClick = { dismissed = true }) { Text("关闭") }
                 if (!controller.readingOnly) {
                     TextButton(onClick = { controller.navigate(Navigation.OPEN_EXTERNAL) }) { Text("外部打开") }
                 }
@@ -152,8 +148,8 @@ private fun BoxScope.WaitingForPage(network: Network, controller: BrowserControl
     }
     // Wait for the actual commit without scheduling continuous animation frames
     // over a busy WebView. Progress can reach 100 before the first paint.
-    LinearProgressIndicator(
-        progress = { controller.page.progress.coerceIn(1, 99) / 100f },
+    if (state.waitingForContent) LinearProgressIndicator(
+        progress = { state.progress.coerceIn(1, 99) / 100f },
         modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp),
         trackColor = Color.Transparent
     )

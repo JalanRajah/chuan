@@ -21,7 +21,9 @@ data class PageState(
     val post: PostLink? = null,
     val waitingForContent: Boolean = false,
     val layout: PageLayout = PageLayout.SAFE,
-    val loginVisible: Boolean = false
+    val loginVisible: Boolean = false,
+    /** Set by the session after sustained foreground time without a usable document. */
+    val slowLoading: Boolean = false
 )
 
 enum class Navigation { BACK, FORWARD, RELOAD, HOME, OPEN_EXTERNAL }

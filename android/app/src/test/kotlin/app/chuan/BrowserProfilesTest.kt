@@ -1,6 +1,7 @@
 package app.chuan
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.util.Base64
 import android.view.View
@@ -25,6 +26,86 @@ class BrowserProfilesTest {
     private val profiles = BrowserProfiles(prefs)
     private val ig = Network.INSTAGRAM
     private val x = Network.X
+
+    // Android mutates the in-memory map before reporting a disk error.
+    private var failures = 0
+    private val faultyStore = object : SharedPreferences by prefs {
+        override fun edit(): SharedPreferences.Editor {
+            val editor = prefs.edit()
+            return object : SharedPreferences.Editor by editor {
+                override fun commit(): Boolean {
+                    val result = editor.commit()
+                    if (failures <= 0) return result
+                    failures--
+                    return false
+                }
+            }
+        }
+    }
+
+    @Test fun failedActivationRestoresBothActiveAndPendingAndLeavesTheOldViewInPlace() {
+        val accounts = BrowserProfiles(faultyStore)
+        val activity = Robolectric.buildActivity(BrowserActivity::class.java).get()
+        val pane = FrameLayout(activity)
+        val tabs = BrowserTabs(activity, pane, object : SiteWebViews {
+            override val accounts = accounts
+            override fun create(network: Network, profile: String?) = WebView(activity)
+            override fun reset(network: Network) = Unit
+            override val canMute = true
+            override fun mute(view: WebView, muted: Boolean) = Unit
+        }) {}
+        try {
+            tabs.show(x)
+            val old = pane.getChildAt(0)
+            val original = tabs.saveCurrent(x, "first").active
+            tabs.cover(true)
+            failures = 1
+            assertThrows(BrowserError::class.java) { tabs.switchAccount(x, null) }
+            assertSame(old, pane.getChildAt(0))
+            assertEquals(1, pane.childCount)
+            assertEquals(original, accounts.active(x))
+            assertFalse(prefs.contains("pending:x"))
+            tabs.switchAccount(x, null)
+            assertNotEquals(original, accounts.active(x))
+            assertNotSame(old, pane.getChildAt(0))
+        } finally {
+            tabs.destroy()
+        }
+    }
+
+    @Test fun failedRollbackFailsClosedOnlyForTheAffectedSite() {
+        val accounts = BrowserProfiles(faultyStore)
+        accounts.save(x, "one")
+        val original = accounts.active(x)
+        val another = accounts.target(x, null)
+        failures = 2
+        assertThrows(BrowserError::class.java) { accounts.activate(x, another) }
+        assertThrows(BrowserError::class.java) { BrowserProfiles(faultyStore).active(x) }
+        assertThrows(BrowserError::class.java) { accounts.save(x, "two") }
+        accounts.refresh(x, original, BrowserProfiles.Badge("late", "late", null, 10))
+        assertFalse(prefs.contains("handle:$original"))
+        accounts.save(ig, "not affected")
+        assertEquals("not affected", accounts.list(ig).saved.single().nickname)
+    }
+
+    @Test fun idleCleanupRechecksBindingsAndAllAccountReferencesBetweenCandidates() {
+        val saved = profiles.active(x)
+        profiles.save(x, "one")
+        val pending = profiles.target(x, null)
+        profiles.activate(x, pending)
+        profiles.activate(x, saved)
+        val active = profiles.active(ig)
+        fun candidate(n: Int) = "chuan-browser-ig-00000000-0000-0000-0000-" + n.toString().padStart(12, '0')
+        val removed = mutableListOf<String>()
+        val queue = ProfileCleanup(profiles, {
+            listOf(candidate(1), candidate(2), saved, pending, active, "Default", "unowned", candidate(3))
+        }) { removed.add(it) }
+        assertTrue(queue.queueIdle())
+        assertEquals(listOf(candidate(1)), removed)
+        ProfileCleanup.bound(candidate(2))
+        while (queue.queueIdle()) Unit
+        assertEquals(listOf(candidate(1), candidate(3)), removed)
+    }
 
     @Test fun existingSessionIsReusedAndPendingLoginSurvivesSwitchingAndRestart() {
         val original = "chuan-browser-ig-00000000-0000-0000-0000-000000000001"
@@ -93,7 +174,9 @@ class BrowserProfilesTest {
         val loaded = profiles.withAvatars(first).saved.single().avatar
         assertNotNull(loaded)
         assertSame(loaded, profiles.list(ig).saved.single().avatar)
+        val workerCache = profiles.avatars
         profiles.clearImages()
+        assertNotNull(profiles.withAvatars(first, workerCache).saved.single().avatar)
         assertNull(profiles.list(ig).saved.single().avatar)
         assertEquals("One", profiles.list(ig).saved.single().nickname)
     }
