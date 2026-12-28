@@ -25,6 +25,7 @@ internal class BrowserTabs(
     private val pane: FrameLayout,
     private val views: SiteWebViews = AndroidSiteWebViews(pane.context),
     private val experiments: WebExperiments = WebExperiments(),
+    private val preloadNetwork: PreloadNetwork? = null,
     private val notify: (PageState) -> Unit
 ) : WebSession, AccountSessions {
     private val pages = mutableMapOf<Network, Tab>()
@@ -42,6 +43,78 @@ internal class BrowserTabs(
     private var badgeJob: Job? = null
     private var insets = ReaderInsets()
     private val handler = Handler(Looper.getMainLooper())
+
+    // A speculative homepage is never a selection, a saved navigation or an account spare.
+    private var warmTab: Tab? = null
+    private var triedPreload = false
+    private var wifiReady = false
+    private val expirePreload = Runnable { discardPreload() }
+    private val startPreload = Runnable {
+        if (!canSchedulePreload() || preloadNetwork?.allowed() != true) return@Runnable
+        triedPreload = true // At most one speculative request per Activity, including failures.
+        try {
+            if (!views.canPreload || Network.DOUYIN.id in experiments.disableScriptPause) {
+                return@Runnable discardPreload()
+            }
+            val profile = views.activeProfile(Network.DOUYIN)
+            val tab = webTrace("prepareDouyin") { createTab(Network.DOUYIN, profile) }
+            warmTab = tab
+            if (!preloadNetwork.allowed() || paused || stopped || covered || destroyed || selected == Network.DOUYIN) {
+                return@Runnable discardPreload()
+            }
+            handler.postDelayed(expirePreload, 120_000L)
+            tab.load(Network.DOUYIN.home)
+        } catch (_: Exception) {
+            discardPreload() // Never surface a speculative error on the foreground tab.
+        }
+    }
+
+    private fun canSchedulePreload() = wifiReady && !triedPreload && !destroyed && !paused && !stopped &&
+        !covered && selected != Network.DOUYIN && current?.let {
+            it.displayed && it.document.error.isEmpty() && !it.document.waitingForContent && !it.document.loginVisible
+        } == true
+
+    private fun schedulePreload() {
+        if (canSchedulePreload()) {
+            handler.removeCallbacks(startPreload)
+            handler.postDelayed(startPreload, 1_200L)
+        }
+    }
+
+    private fun watchPreloadNetwork() {
+        if (triedPreload || destroyed) return
+        preloadNetwork?.watch { allowed ->
+            if (wifiReady == allowed || destroyed) return@watch
+            wifiReady = allowed
+            if (allowed) schedulePreload()
+            else {
+                handler.removeCallbacks(startPreload)
+                if (warmTab != null) discardPreload()
+            }
+        }
+        schedulePreload()
+    }
+
+    private fun takePreload(): Tab? {
+        handler.removeCallbacks(startPreload)
+        handler.removeCallbacks(expirePreload)
+        preloadNetwork?.close()
+        wifiReady = false
+        return warmTab.also { warmTab = null }
+    }
+
+    private fun discardPreload() {
+        takePreload()?.dispose()
+    }
+
+    private fun claimPreload(profile: String?, post: PostLink?): Tab? {
+        triedPreload = true
+        val tab = takePreload() ?: return null
+        if (post == null && tab.live && tab.started && tab.profile == profile &&
+            tab.document.error.isEmpty() && tab.document.inspectContent) return tab
+        tab.dispose()
+        return null
+    }
 
     // Never retain a URL with tracking, a form, or a login redirect across instances.
     private data class Restore(val profile: String?, val post: PostLink?)
@@ -71,7 +144,8 @@ internal class BrowserTabs(
             profile = webTrace("activeProfile") { views.activeProfile(network) }
             val saved = retired.remove(network)
             if (target == null && saved?.profile == profile) target = saved?.post
-            val existing = pages[network]?.takeIf { it.profile == profile }
+            val prepared = if (network == Network.DOUYIN) claimPreload(profile, target) else null
+            val existing = prepared ?: pages[network]?.takeIf { it.profile == profile }
             if (existing == null) {
                 pages[network]?.dispose()
                 if (experiments.limitLowRam && views.lowRam) trimHidden(keep = 1)
@@ -90,11 +164,12 @@ internal class BrowserTabs(
                 tab.document.error.isNotEmpty() -> "reuseError"
                 else -> "reuseReady"
             }) {
-                tab.sync()
+                tab.sync(entering = true)
                 tab.publish()
             }
         } catch (failure: Exception) {
             if (request != selection || destroyed) return
+            if (network == Network.DOUYIN) discardPreload()
             current?.dispose()
             retired[network] = Restore(profile, target)
             unavailable(network, failure)
@@ -126,6 +201,7 @@ internal class BrowserTabs(
         cancelAccountRead()
         this.covered = covered
         if (!covered && !paused && retiredForPressure) show(network = selected) else current?.sync()
+        if (!covered) schedulePreload()
     }
 
     private fun cancelAccountRead() {
@@ -245,6 +321,10 @@ internal class BrowserTabs(
     @Suppress("DEPRECATION")
     fun trimMemory(level: Int = ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
         if (destroyed) return
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) triedPreload = true
+            discardPreload()
+        }
         cancelAccountRead()
         releasePrevious()
         views.accounts?.clearImages()
@@ -276,9 +356,11 @@ internal class BrowserTabs(
         if (paused) {
             cancelAccountRead()
             cancelRecovery()
+            discardPreload()
         }
         val tab = current
-        if (tab == null && !paused && !covered && retiredForPressure) show(selected) else tab?.sync()
+        if (tab == null && !paused && !covered && retiredForPressure) show(selected) else tab?.sync(entering = !paused)
+        if (!paused && current?.displayed == true) watchPreloadNetwork()
     }
 
     private var retiredForPressure = false
@@ -310,6 +392,10 @@ internal class BrowserTabs(
 
     override fun reset(network: Network) {
         if (destroyed) return
+        if (network == Network.DOUYIN) {
+            triedPreload = true
+            discardPreload()
+        }
         if (selected == network) {
             cancelRecovery()
             cancelAccountRead()
@@ -324,6 +410,7 @@ internal class BrowserTabs(
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        discardPreload()
         cancelRecovery()
         cancelAccountRead()
         handler.removeCallbacks(backgroundTrim)
@@ -369,6 +456,8 @@ internal class BrowserTabs(
         var started = false
             private set
         var lastSelection = 0L
+        var displayed = false
+            private set
         val document = DocumentLoad(network)
         private val observation = PageObservation(
             pane, view, document, handler,
@@ -376,6 +465,8 @@ internal class BrowserTabs(
             { kind ->
                 activity.markDisplayed(kind)
                 views.onFirstDisplay()
+                displayed = true
+                watchPreloadNetwork()
             }, ::publish
         )
         private val initialInsets = insets
@@ -542,17 +633,17 @@ internal class BrowserTabs(
             view.goBackOrForward(offset)
         }
 
-        fun sync() {
+        fun sync(entering: Boolean = false) {
             if (!live) return
             try {
-                applyPermissions()
+                applyPermissions(entering)
             } catch (failure: RuntimeException) {
                 // If this provider cannot revoke audio, do not keep the old player alive.
                 broken(failure)
             }
         }
 
-        private fun applyPermissions() {
+        private fun applyPermissions(entering: Boolean) {
             val shown = current === this && document.error.isEmpty()
             val allow = active
             if (resumed != allow) {
@@ -562,7 +653,7 @@ internal class BrowserTabs(
                     view.visibility = View.VISIBLE
                     view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                     view.onResume()
-                    if (started) syncMedia()
+                    if (started) syncMedia(entering)
                     if (views.canMute) views.mute(view, false)
                 } else {
                     if (views.canMute) views.mute(view, true)
@@ -579,8 +670,10 @@ internal class BrowserTabs(
             observation.update(allow)
         }
 
-        private fun syncMedia() {
-            if (live && pauseInPage) scripts?.media(view, network, active)
+        private fun syncMedia(entering: Boolean = false) {
+            if (!live || !pauseInPage) return
+            val play = entering && active && network == Network.DOUYIN && views.canMute
+            scripts?.media(view, network, active, play)
         }
 
         fun publish() {
@@ -613,6 +706,7 @@ internal class BrowserTabs(
         fun dispose(rendererGone: Boolean = false) {
             if (!live) return
             live = false
+            if (warmTab === this) takePreload()
             link = null
             commitScript = null
             document.discardAddresses()
@@ -673,6 +767,7 @@ internal class BrowserTabs(
         private fun reportFailure(message: String, restricted: Boolean = false) {
             link = null
             document.fail(message, restricted)
+            if (warmTab === this) handler.post { if (warmTab === this) discardPreload() }
             sync()
             publish()
         }

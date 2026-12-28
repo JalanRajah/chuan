@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chuan · Douyin tab playback</title>
+<link rel="icon" href="data:,">
+<style>
+  video { position: fixed; inset: 0; width: 100vw; height: 100vh }
+  #result { position: fixed; top: 0; z-index: 1 }
+</style>
+<body>
+<pre id="result">Running…</pre>
+<div id="slidelist">
+  <div class="xgplayer"><video id="next"></video></div>
+  <div class="xgplayer" data-e2e="feed-active-video"><video id="current"></video></div>
+</div>
+<script src="../../main/assets/reader.js"></script>
+<script>
+  async function run() {
+    let checks = 0
+    const check = (ok, message) => {
+      if (!ok) throw Error(message)
+      checks++
+    }
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+    const hidden = value => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    // Simulate the website's player without downloading any video or contacting the site.
+    function player(id) {
+      const v = document.getElementById(id)
+      let paused = true
+      v.count = 0
+      Object.defineProperties(v, {
+        paused: { get: () => paused },
+        currentSrc: { value: 'blob:mock' }
+      })
+      v.volume = 0.25
+      v.muted = true
+      v.play = async () => {
+        v.count++
+        paused = false
+        v.dispatchEvent(new Event('play'))
+      }
+      v.pause = () => { paused = true }
+      return v
+    }
+    const current = player('current')
+    const next = player('next')
+    hidden(true)
+    const routes = { VIDEO: '^' + location.pathname.replace(/[.]/g, '\\.') + '$' }
+    installReader('dy', [location.origin], routes, '^/login$', 0, 0, 0)
+    const reader = window[Symbol.for('chuan.reader')]
+    reader.setActive(false)
+    await current.play()
+    check(current.paused, 'An autoplay request cannot run in the hidden tab')
+    reader.setActive(true, true)
+    check(current.paused, 'Wait for visibility')
+    hidden(false)
+    await wait(250)
+    check(!current.paused && current.count === 2, 'First foreground selection starts the prepared player')
+    check(next.count === 0 && current.muted && current.volume === 0.25, 'Ignore adjacent videos and preserve volume')
+    reader.setActive(false)
+    reader.setActive(true)
+    check(current.paused, 'Closing a sheet is not a tab selection')
+    reader.setActive(false)
+    reader.setActive(true, true)
+    check(current.paused, 'A later visit does not inherit a stale resume from a sheet')
+    await current.play()
+    reader.setActive(false)
+    reader.setActive(true, true)
+    check(!current.paused, 'Resume a video interrupted by switching tabs')
+    current.pause()
+    reader.setActive(false)
+    reader.setActive(true, true)
+    check(current.paused, 'Do not undo a user pause')
+    await current.play()
+    reader.setActive(false)
+    current.style.top = '120vh'
+    reader.setActive(true, true)
+    check(current.paused, 'Do not start an offscreen slide')
+    reader.setActive(false)
+    current.style.top = '0'
+    current.dispatchEvent(new Event('canplay'))
+    await wait(250)
+    check(current.paused && next.count === 0, 'A rapid switch cancels deferred play')
+    reader.setActive(true, true)
+    check(!current.paused, 'A new explicit selection can resume the interrupted player')
+    reader.setActive(false)
+    current.style.top = '120vh'
+    reader.setActive(true, true)
+    window.dispatchEvent(new PointerEvent('pointerdown'))
+    current.style.top = '0'
+    current.dispatchEvent(new Event('canplay'))
+    await wait(250)
+    check(current.paused, 'User input cancels a deferred play request')
+    reader.setActive(false)
+    await current.play()
+    check(current.paused, 'Reject a late website playback request')
+    reader.setActive(true)
+    await current.play()
+    reader.setActive(false)
+    current.style.top = '120vh'
+    reader.setActive(true, true)
+    await wait(6000)
+    current.style.top = '0'
+    next.dispatchEvent(new Event('canplay'))
+    check(current.paused, 'An adjacent player cannot resume the current slide')
+    current.dispatchEvent(new Event('canplay'))
+    check(!current.paused, 'A slow first segment can resume after layout retries finish')
+    delete document.hidden
+    return checks + ' passed'
+  }
+  run().then(value => { document.querySelector('#result').textContent = value })
+    .catch(error => { document.querySelector('#result').textContent = 'Failed: ' + error.message })
+</script>
+</body>
+</html>

@@ -69,7 +69,7 @@ class BrowserActivity : ComponentActivity(), BrowserWindow {
                 // Installation still gets a synchronous attempt and the ordinary retry path.
             }
         }
-        tabs = BrowserTabs(this, pane, views) { page ->
+        tabs = BrowserTabs(this, pane, views, preloadNetwork = WifiPreloadNetwork(this)) { page ->
             controller.receive(page)
             if (page.error != null && !displayed) stack.doOnPreDraw {
                 if (controller.page.error != null) markDisplayed("error")

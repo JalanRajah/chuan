@@ -8,27 +8,98 @@ function installReader(site, origins, pagePaths, authPaths, initialTop, initialB
   const auth = new RegExp(authPaths)
   const layoutFor = path => routes.find(([, pattern]) => pattern.test(path))?.[0]
   const reading = () => !!layoutFor(location.pathname)
-  // A covered WebView can remain visible on screen. The host also revokes playback
-  // explicitly. Never initiate play or change the site's mute/volume preferences.
-  let hostActive = true
+  // The host also revokes playback while an account sheet covers a visible WebView.
+  let hostActive = site !== 'dy' || !document.hidden
   const suspended = () => pauseInPage && (!hostActive || document.hidden) && reading()
+  const douyin = site === 'dy' && pauseInPage ? douyinPlayback() : null
+
+  function douyinPlayback() {
+    let firstShow = document.hidden
+    let interrupted = null
+    let pending = 0
+    const isPlayer = video => video instanceof HTMLVideoElement && video.closest('#slidelist') &&
+      video.closest('.xgplayer') && video.closest('[data-e2e="feed-active-video"]')
+    function cancelPlay() {
+      clearTimeout(pending)
+      pending = 0
+      document.removeEventListener('canplay', onPlayable, true)
+    }
+    function forget() {
+      firstShow = false
+      interrupted = null
+      cancelPlay()
+    }
+    // A user's own pause always takes precedence, even if the layout is still settling.
+    window.addEventListener('pointerdown', forget, true)
+    window.addEventListener('keydown', forget, true)
+    function onPlayable(event) {
+      if (!isPlayer(event.target) || (!firstShow && event.target !== interrupted)) return
+      cancelPlay()
+      enter(true)
+    }
+    function enter(afterReady = false) {
+      if ((!firstShow && !interrupted) || pending) return
+      const previous = firstShow ? null : interrupted
+      // A slow first segment can outlast layout retries. Wait for one media event
+      // without polling the DOM until the network catches up.
+      if (!afterReady) document.addEventListener('canplay', onPlayable, true)
+      // WebView visibility, the active slide and its media source can arrive in any order.
+      const delays = [50, 100, 200, 400, 800, 1500, 2500]
+      function attempt() {
+        pending = 0
+        if (!hostActive || layoutFor(location.pathname) !== 'VIDEO') return forget()
+        if (!document.hidden) {
+          const candidates = previous ? [previous] : document.querySelectorAll('#slidelist [data-e2e="feed-active-video"] video')
+          for (const video of candidates) {
+            if (!isPlayer(video) || !video.isConnected || video.error || !(video.currentSrc || video.src)) continue
+            const box = video.getBoundingClientRect()
+            if (box.left < innerWidth / 2 && box.right > innerWidth / 2 &&
+                box.top < innerHeight / 2 && box.bottom > innerHeight / 2) {
+              forget()
+              if (video.paused && !video.ended) video.play().catch(() => {})
+              return
+            }
+          }
+        }
+        if (delays.length) pending = setTimeout(attempt, delays.shift())
+        else if (afterReady) forget()
+        else pending = setTimeout(forget, 45000)
+      }
+      attempt()
+    }
+    return {
+      enter,
+      cancelPlay,
+      forget,
+      remember(video) {
+        if (!firstShow && isPlayer(video) && !video.ended && !video.paused) interrupted = video
+      }
+    }
+  }
   function pauseMedia() {
     if (!suspended()) return
+    douyin?.cancelPlay()
     for (const media of document.querySelectorAll('video,audio')) {
+      douyin?.remember(media)
       if (!media.paused) media.pause()
     }
   }
   if (pauseInPage) {
     document.addEventListener('visibilitychange', pauseMedia)
-    document.addEventListener('play', event => {
+    const preventHiddenPlayback = event => {
       if (suspended() && event.target instanceof HTMLMediaElement) event.target.pause()
-    }, true)
+    }
+    document.addEventListener('play', preventHiddenPlayback, true)
+    if (douyin) document.addEventListener('playing', preventHiddenPlayback, true)
   }
   window[key] = Object.freeze({
-    setActive(value) {
+    setActive(value, entering = false) {
       if (!pauseInPage || typeof value !== 'boolean' || !reading()) return
+      const wasActive = hostActive
       hostActive = value
-      pauseMedia()
+      if (value && entering && douyin) douyin.enter()
+      else if (value && !wasActive && !document.hidden) douyin?.forget()
+      else pauseMedia()
     },
     hasContent() {
       if (!reading() || !document.body) return false

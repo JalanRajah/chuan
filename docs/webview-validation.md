@@ -42,8 +42,8 @@ stateDiagram-v2
 
 | Gradle 参数 | 独立试验内容 | 边界 |
 | --- | --- | --- |
-| 无 | 1.12.1 基线 | 按需保留四站，合格备用至多一页 |
-| `-Pchuan.disableScriptPause=x,dy` | 只关闭 X 与抖音的网页媒体暂停，可用编号为 `ig`、`x`、`xhs`、`dy` | 只在支持独立静音时生效。原生静音、WebView 暂停、内容检查和其他平台均不受影响 |
+| 无 | 1.12.1 基线 | 抖音可在 Wi‑Fi 下提前创建，其余网站按需创建。合格备用账号页至多一页 |
+| `-Pchuan.disableScriptPause=x,dy` | 只关闭 X 与抖音的网页媒体暂停，可用编号为 `ig`、`x`、`xhs`、`dy` | 只在支持独立静音时生效。关闭抖音脚本暂停时，同步禁用其预加载和主动续播。原生静音、WebView 暂停和内容检查不变 |
 | `-Pchuan.limitLowRam=true` | 低 RAM 设备尝试保留当前站和最近一站 | 保护登录、验证和编辑页，软上限可临时突破 |
 | `-Pchuan.recoverRenderer=true` | 仅非崩溃退出、当前可交互、已确认公开 GET 的页面可自动重建 | 下一轮主线程复核平台与绑定，同一身份 60 秒内至多一次。重复失败交给用户 |
 | `-Pchuan.nextWebKit=true` | 单独把类库换到 1.16.0 | 仍使用同一个 WebViewClient 决定 UI 和策略 |
@@ -62,10 +62,20 @@ stateDiagram-v2
 | `BrowserEngineTest`、`BrowserProfilesTest` | 四站切换、换号峰值、旧头像结果、取消恢复、编辑页保留和后台回收 |
 | `DocumentLoadTest`、`BrowserTabsTest` | 主文档地址滞后、限流、证书拒绝、重定向、历史及错误恢复 |
 | `BrowserStartupTest`、`PageObservationTest` | 首次选择、暂停时钟、视觉回调和慢加载状态 |
+| `DouyinPreloadTest`、[抖音播放离线测试](../android/app/src/test/web/reader-douyin.html) | Wi‑Fi 限制、预加载页交接和回收、后台静音暂停、切回续播和手动暂停 |
 | `BrowserScreenTest` | 四个平台切换和等待期间不显示加载进度条或慢加载提示，网页顶部可点按，主页面加载失败时保留重试入口 |
 | `WebKitStartupTest` | 仅在 1.16.0 构建内编译。用测试替身模拟预热立即抛错、延迟报错，以及早于启动回调的选站 |
 
 运行 `./gradlew :app:testDebugUnitTest -Pchuan.nextWebKit=true` 检查仅升级类库的路径，再改为 `-Pchuan.warmUp=true` 验证启动入口接入。测试替身不连接站点，无法测量实际渲染速度、存储隔离或可听音频。
+
+## 抖音预加载验收
+
+当前页显示后，在已验证、非计费且不含移动网络的默认 Wi‑Fi 上延后约 1.2 秒准备抖音。每个浏览器 Activity 最多尝试一次。只有支持独立静音和文档起始脚本、内存充足的设备才会发起请求。网站可能记录访问，测试优先用独立的 `local` 包。
+
+1. 先仅连接移动网络，确认没有 `Chuan.prepareDouyin`。切到合格的 Wi‑Fi 后确认只创建一页。切离 Wi‑Fi、应用退到后台、内存紧张或两分钟未打开，未使用的页面应销毁。
+2. 分别在预加载途中和完成后点击抖音。核对同账号复用、无第二次首页加载，且没有额外进度条。换账号、打开指定帖子、预加载失败时不能误用旧页。
+3. 用同一模拟器、相同 WebView 和相近的前台停留时间对照。分别记录预加载耗时、选中到可见首帧、选中到视频画面连续推进。使用测试页的 `requestVideoFrameCallback` 时，核对当前可见视频的媒体时间也在增加。封面、隐藏帧、音频和单次 `playing` 事件都不能证明连续出画。
+4. 切站和退后台后核对原生静音和播放位置。再次进入时仅续播被中断的视频。手动暂停、打开侧栏或快速切走时不得自动抢播。测试代码不记录网页内容、视频地址、账号或 Cookie。
 
 ## 性能测量
 

@@ -18,6 +18,7 @@ internal interface SiteWebViews {
     fun reset(network: Network)
     val canMute: Boolean
     val lowRam: Boolean get() = false
+    val canPreload: Boolean get() = canMute && !lowRam
     val canRetainAccount: Boolean get() = canMute && !lowRam
     fun mute(view: WebView, muted: Boolean)
     fun onFirstDisplay() = Unit
@@ -53,6 +54,12 @@ internal class AndroidSiteWebViews(
     }
     override val canMute get() = nativeMute != null
     override val lowRam by lazy { activity.getSystemService(ActivityManager::class.java)?.isLowRamDevice != false }
+    override val canPreload: Boolean
+        get() {
+            if (!canMute || lowRam || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false
+            val manager = activity.getSystemService(ActivityManager::class.java) ?: return false
+            return !ActivityManager.MemoryInfo().also(manager::getMemoryInfo).lowMemory
+        }
 
     private val multiProfile by lazy {
         webTrace("provider") { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }

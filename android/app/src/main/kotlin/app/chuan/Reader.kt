@@ -67,9 +67,10 @@ internal class ReaderScripts(private val assets: AssetManager) {
         script
     }
 
-    fun media(view: WebView, network: Network, active: Boolean) {
+    fun media(view: WebView, network: Network, active: Boolean, playOnEntry: Boolean) {
         if (!network.isReadingPage(view.url.orEmpty())) return
-        view.evaluateJavascript("window[Symbol.for('chuan.reader')]?.setActive?.($active);void 0", null)
+        val enter = if (playOnEntry) ",true" else ""
+        view.evaluateJavascript("window[Symbol.for('chuan.reader')]?.setActive?.($active$enter);void 0", null)
     }
 
     fun probe(view: WebView, network: Network, result: (Boolean?) -> Unit) {
