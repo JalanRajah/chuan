@@ -43,6 +43,20 @@ class BrowserProfilesTest {
         }
     }
 
+    @Test fun listingExistingProfilesKeepsSavedAccountsOnTheirOwnPlatform() {
+        val first = profiles.active(ig)
+        profiles.active(x)
+        assertTrue(profiles.list(ig).saved.isEmpty())
+        profiles.save(ig, "海边")
+        val saved = prefs.all
+        assertEquals("海边", profiles.list(ig).saved.single().nickname)
+        assertTrue(profiles.list(x).saved.isEmpty())
+        assertEquals(saved, prefs.all)
+        profiles.activate(ig, profiles.target(ig, null))
+        assertNotEquals(first, profiles.list(ig).active)
+        assertEquals(first, profiles.list(ig).saved.single().id)
+    }
+
     @Test fun failedActivationRestoresBothActiveAndPendingAndLeavesTheOldViewInPlace() {
         val accounts = BrowserProfiles(faultyStore)
         val activity = Robolectric.buildActivity(BrowserActivity::class.java).get()

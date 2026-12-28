@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -72,7 +73,7 @@ fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier)
         // the WebView so the card, the page and the keyboard never get a second mask.
         val background = MaterialTheme.colorScheme.background
         val backdrop = if (controller.page.loginVisible) loginShade.compositeOver(background) else background
-        Surface(color = backdrop, modifier = Modifier.fillMaxSize()) {
+        BrowserDrawer(controller, backdrop) {
             Box(Modifier.fillMaxSize().imePadding()) {
                 // Forms and fixed detail controls end above the dock. A scrolling feed only
                 // needs trailing space in the document, so cards still pass behind the glass.
@@ -84,21 +85,20 @@ fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier)
                     (controller.layout == PageLayout.SAFE || controller.layout == PageLayout.DETAIL)
                 val clearance = if (reserveDock) readerClearance else 0.dp
                 val accountBackdrop = rememberAccountBackdrop(controller.panel)
-                webView(Modifier.fillMaxSize().accountBackdropSource(accountBackdrop)
+                var wave by remember(controller, controller.page.network) { mutableStateOf<Offset?>(null) }
+                webView(Modifier.fillMaxSize()
+                    .accountWave(wave, controller.panel != null || keyboard || controller.page.error != null) { wave = null }
+                    .accountBackdropSource(accountBackdrop)
                     .windowInsetsPadding(pageInsets).padding(bottom = clearance))
                 if (edgeToEdge) SystemBarShades(barInsets)
                 Box(Modifier.matchParentSize().windowInsetsPadding(barInsets)) {
                     val state = controller.page
-                    when {
-                        state.error != null -> LoadError(state, controller)
-                        state.waitingForContent || state.slowLoading -> WaitingForPage(state, controller)
-                        state.progress in 1..99 -> LinearProgressIndicator(
-                            progress = { state.progress / 100f },
-                            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp),
-                            trackColor = Color.Transparent
-                        )
+                    // Keep the website unobstructed during navigation, even on slow connections.
+                    if (state.error != null) LoadError(state, controller)
+                    if (!keyboard && !state.loginVisible && controller.panel == null) {
+                        SidebarButton(controller.edgeToEdge, controller::openSidebar)
                     }
-                    BrowserBar(controller, keyboard, accountBackdrop)
+                    BrowserBar(controller, keyboard, accountBackdrop) { wave = it }
                 }
             }
         }
@@ -107,7 +107,7 @@ fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier)
             Panel.Saved, Panel.About, is Panel.Editor -> key(panel) { BrowserSheet(controller, panel) }
             is Panel.Reset -> ResetConfirmation(controller, panel.network)
             is Panel.Accounts -> if (panel.naming) SaveAccountDialog(controller)
-            null, Panel.Menu -> Unit
+            null, Panel.Menu, is Panel.Sidebar -> Unit
         }
     }
 }
@@ -127,32 +127,6 @@ private fun BoxScope.SystemBarShades(insets: WindowInsets) {
         Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottom + 20.dp)
             .background(Brush.verticalGradient(0f to Color.Transparent, .66f to mid, 1f to shade)))
     }
-}
-
-@Composable
-private fun BoxScope.WaitingForPage(state: PageState, controller: BrowserController) {
-    // Leave the website visible while waiting. Some sign-in flows involve multiple redirects.
-    if (state.slowLoading) {
-        var dismissed by remember(state.network) { mutableStateOf(false) }
-        if (dismissed) return
-        Surface(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(), tonalElevation = 3.dp) {
-            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("网页加载较慢", Modifier.weight(1f), fontSize = 14.sp)
-                TextButton(onClick = { controller.navigate(Navigation.RELOAD) }) { Text("重试") }
-                TextButton(onClick = { dismissed = true }) { Text("关闭") }
-                if (!controller.readingOnly) {
-                    TextButton(onClick = { controller.navigate(Navigation.OPEN_EXTERNAL) }) { Text("外部打开") }
-                }
-            }
-        }
-    }
-    // Wait for the actual commit without scheduling continuous animation frames
-    // over a busy WebView. Progress can reach 100 before the first paint.
-    if (state.waitingForContent) LinearProgressIndicator(
-        progress = { state.progress.coerceIn(1, 99) / 100f },
-        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp),
-        trackColor = Color.Transparent
-    )
 }
 
 @Composable
@@ -176,7 +150,9 @@ private fun LoadError(page: PageState, controller: BrowserController) {
 }
 
 @Composable
-private fun BoxScope.BrowserBar(controller: BrowserController, keyboard: Boolean, backdrop: AccountBackdrop?) {
+private fun BoxScope.BrowserBar(
+    controller: BrowserController, keyboard: Boolean, backdrop: AccountBackdrop?, onSwitched: (Offset) -> Unit
+) {
     val density = LocalDensity.current
     var movedBottom by remember { mutableStateOf<Dp?>(null) }
     if (keyboard) return
@@ -185,7 +161,10 @@ private fun BoxScope.BrowserBar(controller: BrowserController, keyboard: Boolean
     BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) {
         val travel = (maxHeight - GlassBarHeight).coerceAtLeast(0.dp)
         val margin = minOf(8.dp, travel / 2)
-        val bounds = margin..(travel - margin)
+        // A dock dragged to the top must still leave the menu accessible on narrow phones.
+        val narrow = maxWidth < tabWidth * controller.platforms.size + 6.dp + 68.dp * 2
+        val top = if (narrow) minOf(68.dp, travel - margin) else margin
+        val bounds = margin..(travel - top)
         val initial = if (!controller.readingOnly && controller.page.network == Network.XIAOHONGSHU) 64.dp else glassBarBottom
         fun bottom() = (movedBottom ?: initial).coerceIn(bounds)
         val move = rememberDraggableState { dy ->
@@ -205,7 +184,7 @@ private fun BoxScope.BrowserBar(controller: BrowserController, keyboard: Boolean
             if (!controller.readingOnly) BrowserMenu(controller)
         }
         if (controller.supportsAccounts && (controller.panel as? Panel.Accounts)?.naming != true) {
-            GlassAccountPicker(controller, bottom(), backdrop)
+            GlassAccountPicker(controller, bottom(), backdrop, onSwitched)
         }
     }
 }

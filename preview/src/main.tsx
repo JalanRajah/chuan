@@ -11,7 +11,9 @@ import './style.css'
 
 import { ig, x, xhs as red, dy } from './platform'
 import { Search } from './Search'
+import { useAccountWave } from './account-wave'
 import { GlassCard } from './lib/glass-card'
+import { followGlass } from './lib/glass-layer'
 import { xhs, note, Glyph } from './visual'
 import ocean from './media/ocean.png'
 import sea from './media/sea.jpg'
@@ -89,6 +91,11 @@ const platforms = [
 ] as const
 
 type Platform = (typeof platforms)[number]['value']
+const accounts = [
+  { name: 'Adam Marsh', handle: '@adam.marsh', photo: avatar },
+  { name: 'Priya Raman', handle: '@priya', photo: alps },
+  { name: 'Nora Wilder', handle: '@nora.wilder', photo: sea },
+]
 const clock = (t: number) => '0:' + Math.floor(t).toString().padStart(2, '0')
 
 function Reels({ visible }: { visible: boolean }) {
@@ -333,29 +340,43 @@ function useOverlayInk(tab: Platform, home: number) {
   useLayoutEffect(() => {
     const host = document.getElementById('viewer')!
     const search = document.getElementById('topsearch')!
+    const menu = host.querySelector<HTMLButtonElement>('.sidebar-open')!
+    const shell = search.querySelector<HTMLElement>('.search-shell')!
     const labels = host.querySelectorAll<HTMLElement>('.system > *')
     function refresh() {
+      if (menu.closest('[inert]')) return
       const active = host.querySelector<HTMLElement>('[role=tabpanel]:not([hidden])')
       if (!active) return
       const paper = !!active.querySelector('.scroller')
       const at = (x: number, y: number) => {
         const item = document.elementsFromPoint(x, y).find((node) => active.contains(node))
-        return item?.closest('img,video,[data-photo]') ?? null
+        return item?.closest('img,video,[data-photo],.portrait') ?? null
       }
-      const zone = search.getBoundingClientRect()
+      const zone = shell.getBoundingClientRect()
       const cx = zone.x + zone.width / 2,
         cy = zone.y + zone.height / 2
+      const left = menu.getBoundingClientRect()
+      menu.toggleAttribute('data-paper', paper && !at(left.x + left.width / 2, cy))
       // The curved rim refracts a narrow area outside the visible lens.
       // Keep dark lettering until the last strip of pale paper has cleared that rim.
       const reach = zone.height / 2 + 6
-      const tiles = paper ? [cy - reach, cy, cy + reach].flatMap((y) => [at(cx - 18, y), at(cx + 18, y)]) : []
+      const tiles = !paper
+        ? []
+        : zone.width <= 48
+          ? [at(cx, cy)]
+          : [cy - reach, cy, cy + reach].flatMap((y) => [
+              at(zone.left + 12, y),
+              at(cx, y),
+              at(zone.right - 12, y),
+            ])
       const tone = tiles.includes(null) ? 'paper' : new Set(tiles).size > 1 ? 'mixed' : 'photo'
       if (host.dataset.overlay !== tone) {
         host.dataset.overlay = tone
         search.querySelector('.search-glass')?.dispatchEvent(new Event('glass-measure'))
       }
       const box = host.getBoundingClientRect()
-      const photoAtBottom = !paper || !!(at(cx - 18, box.bottom - 9) || at(cx + 18, box.bottom - 9))
+      const mid = box.left + box.width / 2
+      const photoAtBottom = !paper || !!(at(mid - 18, box.bottom - 9) || at(mid + 18, box.bottom - 9))
       if (host.hasAttribute('data-handle-light') !== photoAtBottom)
         host.toggleAttribute('data-handle-light', photoAtBottom)
       for (const el of labels) {
@@ -377,12 +398,19 @@ function useOverlayInk(tab: Platform, home: number) {
     }
     const fit = new ResizeObserver(queue)
     fit.observe(host)
+    fit.observe(shell)
+    const page = host.querySelector<HTMLElement>('.reader-page')!
+    const settled = (event: TransitionEvent) => {
+      if (event.target === page && event.propertyName === 'transform') queue()
+    }
+    page.addEventListener('transitionend', settled)
     host.addEventListener('scroll', queue, { passive: true, capture: true })
     host.addEventListener('load', queue, true)
     refresh()
     queue()
     return () => {
       fit.disconnect()
+      page.removeEventListener('transitionend', settled)
       cancelAnimationFrame(frame)
       host.removeEventListener('scroll', queue, true)
       host.removeEventListener('load', queue, true)
@@ -396,11 +424,29 @@ function Viewer() {
   )
   const current = platforms.find((p) => p.value === tab)!
   const [panel, showPanel] = useState<number | null>(null)
+  const [sidebar, setSidebar] = useState(false)
+  const menu = useRef<HTMLButtonElement>(null)
+  const close = useRef<HTMLButtonElement>(null)
   const [choice, choose] = useState<Record<string, number>>({})
+  const selected = choice[tab] ?? 2
+  const wave = useAccountWave(panel !== null)
   const [home, reset] = useState(0)
   const day = tab === 'x' || tab === 'xhs'
   useKeyboard()
   useOverlayInk(tab, home)
+  function dismissSidebar() {
+    setSidebar(false)
+    requestAnimationFrame(() => menu.current?.focus({ preventScroll: true }))
+  }
+  useLayoutEffect(() => {
+    if (!sidebar) return
+    close.current?.focus({ preventScroll: true })
+    const title = document.title
+    document.title = 'Chuan · 侧边栏'
+    return () => {
+      document.title = title
+    }
+  }, [sidebar])
   useEffect(() => allowReposition(document.querySelector<HTMLElement>('.dock')!), [])
   useEffect(() => {
     const dock = document.querySelector<HTMLElement>('.dock')!
@@ -424,7 +470,10 @@ function Viewer() {
       if (Math.hypot(sx - e.clientX, sy - e.clientY) > 6) cancel()
     }
     function key(e: KeyboardEvent) {
-      if (e.key === 'Escape') showPanel(null)
+      if (e.key !== 'Escape' || (!sidebar && panel === null)) return
+      e.preventDefault()
+      if (sidebar) dismissSidebar()
+      else showPanel(null)
     }
     function menu(e: Event) {
       e.preventDefault()
@@ -434,17 +483,17 @@ function Viewer() {
     window.addEventListener('pointerup', cancel, true)
     window.addEventListener('pointercancel', cancel, true)
     dock.addEventListener('contextmenu', menu)
-    window.addEventListener('keydown', key)
+    window.addEventListener('keydown', key, true)
     return () => {
       cancel()
       dock.removeEventListener('pointerdown', down, true)
       window.removeEventListener('pointermove', move, true)
       window.removeEventListener('pointerup', cancel, true)
       window.removeEventListener('pointercancel', cancel, true)
-      window.removeEventListener('keydown', key)
+      window.removeEventListener('keydown', key, true)
       dock.removeEventListener('contextmenu', menu)
     }
-  }, [])
+  }, [sidebar, panel])
   useEffect(() => {
     document.documentElement.classList.toggle('daylight', day)
     const dock = document.querySelector<HTMLElement>('.dock')!
@@ -463,76 +512,124 @@ function Viewer() {
   }, [tab, day, panel])
   return (
     <>
-      <GlassTabBar
-        items={platforms}
-        aria-label="切换平台"
-        value={tab}
-        onValueChange={(v) => {
-          showPanel(null)
-          setTab(v)
-        }}
-        surface="clear"
-        lens="liquid"
-        live={tab === 'dy'}
-        className={day ? 'dock day' : 'dock'}
-        style={{ width: '214px' }}
+      <div
+        className="sidebar-layer"
+        role={sidebar ? 'dialog' : undefined}
+        aria-modal={sidebar || undefined}
+        aria-label={sidebar ? '侧边栏' : undefined}
+        inert={!sidebar}
+        data-glass-skip=""
       >
-        <GlassTabBarPanel value="ig">
-          <Ocean />
-        </GlassTabBarPanel>
-        <GlassTabBarPanel value="x">
-          <XFeed />
-        </GlassTabBarPanel>
-        <GlassTabBarPanel value="xhs">
-          <Notes />
-        </GlassTabBarPanel>
-        <GlassTabBarPanel value="dy">
-          <Reels visible={tab === 'dy' && panel === null} />
-        </GlassTabBarPanel>
-      </GlassTabBar>
-      {!androidPreview && <Bars />}
-      <Search key={tab + '-' + home} site={current} offline={androidPreview} webVideo={tab === 'dy'} />
-      {panel !== null && (
-        <aside
-          className="sheet-pad"
-          onPointerDown={(e) => {
-            if (e.target === e.currentTarget) {
-              e.preventDefault()
-              showPanel(null)
-            }
-          }}
+        <aside id="sidebar" />
+        {sidebar && (
+          <button
+            ref={close}
+            type="button"
+            className="sidebar-dismiss"
+            aria-label="关闭侧边栏"
+            onClick={dismissSidebar}
+          />
+        )}
+      </div>
+      <div
+        className="reader-page"
+        inert={sidebar}
+        onTransitionStart={(event) => {
+          if (event.target === event.currentTarget && event.propertyName === 'transform')
+            followGlass(event.currentTarget)
+        }}
+      >
+        <button
+          ref={menu}
+          type="button"
+          className="sidebar-open"
+          aria-label="打开侧边栏"
+          aria-controls="sidebar"
+          aria-expanded={sidebar}
+          disabled={panel !== null}
+          onClick={() => setSidebar(true)}
         >
-          <GlassCard
-            surface="liquid"
-            role="dialog"
-            aria-label={current.label + ' 账号示例'}
-            blur={18}
-            tint={0.76}
-            className="account-sheet rounded-[20px]"
-            style={{ top: panel >= 228 ? panel - 182 : panel + 55 }}
+          <Glyph name="menu" size={26} />
+        </button>
+        <GlassTabBar
+          items={platforms}
+          aria-label="切换平台"
+          value={tab}
+          onValueChange={(v) => {
+            showPanel(null)
+            setTab(v)
+          }}
+          surface="clear"
+          lens="liquid"
+          live={tab === 'dy' && !sidebar}
+          className={day ? 'dock day' : 'dock'}
+          style={{ width: '214px' }}
+        >
+          <GlassTabBarPanel value="ig">
+            <Ocean />
+          </GlassTabBarPanel>
+          <GlassTabBarPanel value="x">
+            <XFeed />
+          </GlassTabBarPanel>
+          <GlassTabBarPanel value="xhs">
+            <Notes />
+          </GlassTabBarPanel>
+          <GlassTabBarPanel value="dy">
+            <Reels visible={tab === 'dy' && panel === null && !sidebar} />
+          </GlassTabBarPanel>
+        </GlassTabBar>
+        <Search
+          key={tab + '-' + home}
+          site={current}
+          offline={androidPreview}
+          webVideo={tab === 'dy' && !sidebar}
+        />
+        <canvas ref={wave.canvas} className="account-wave" aria-hidden="true" data-glass-skip="" hidden />
+        {panel !== null && (
+          <aside
+            className="sheet-pad"
+            onPointerDown={(e) => {
+              if (e.target === e.currentTarget) {
+                e.preventDefault()
+                showPanel(null)
+              }
+            }}
           >
-            {['Adam Marsh', 'Priya Raman', 'Nora Wilder'].map((name, i) => (
-              <button
-                key={i}
-                type="button"
-                data-selected={i === (choice[tab] ?? 2)}
-                onClick={() => {
-                  choose({ ...choice, [tab]: i })
-                  showPanel(null)
-                  reset((n) => n + 1)
-                }}
-              >
-                <img src={i === 2 ? sea : i === 1 ? alps : avatar} aria-hidden="true" alt="" />
-                <span>
-                  {name}
-                  <small>{['@adam.marsh', '@priya', '@nora.wilder'][i]}</small>
-                </span>
-                {i === (choice[tab] ?? 2) && <Glyph name="done" size={18} />}
-              </button>
-            ))}
-          </GlassCard>
-        </aside>
-      )}
+            <GlassCard
+              surface="liquid"
+              role="dialog"
+              aria-label={current.label + ' 账号示例'}
+              blur={18}
+              tint={0.76}
+              className="account-sheet rounded-[20px]"
+              style={{ top: panel >= 228 ? panel - 182 : panel + 55 }}
+            >
+              {accounts.map(({ name, photo, handle }, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  data-selected={i === selected}
+                  onClick={(event) => {
+                    showPanel(null)
+                    if (i === selected) return
+                    choose({ ...choice, [tab]: i })
+                    reset((n) => n + 1)
+                    wave.play(event.currentTarget, day)
+                  }}
+                >
+                  <img src={photo} aria-hidden="true" alt="" />
+                  <span>
+                    {name}
+                    <small>{handle}</small>
+                  </span>
+                  {i === selected && <Glyph name="done" size={18} />}
+                </button>
+              ))}
+            </GlassCard>
+          </aside>
+        )}
+      </div>
+      {!androidPreview && <Bars />}
     </>
   )
 }

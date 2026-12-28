@@ -1,8 +1,11 @@
 Liquid Glass — https://github.com/bilalgursen/liquid-glass
+Action Button center sweep — https://liquidglass.onemorethink.dev/docs/action-button
+Distortion Waves 0.1.0 — https://github.com/Jakubantalik/Libraries.dev/tree/main/packages/distortion-waves
 
 MIT License
 
 Copyright (c) 2026 Bilal Abdullah Gürşen
+Copyright (c) 2026 Jakub Antalik
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

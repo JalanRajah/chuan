@@ -143,6 +143,10 @@ main#viewer {
   --safe: 24px;
   --safeTop: 28px;
   --air: 8px;
+  --edge-left: calc(12px + max(var(--android-left, 0px), env(safe-area-inset-left, 0px)));
+  --edge-right: calc(12px + max(var(--android-right, 0px), env(safe-area-inset-right, 0px)));
+  --sidebar-width: min(73%, 360px);
+  background: white;
   color: white;
 }
 @media (min-width: 641px) and (min-height: 878px) {
@@ -223,7 +227,7 @@ html[data-android-preview] main#viewer {
   --air: 12px;
 }
 /* A local shadow keeps the system icons legible over white posts. */
-html[data-android-preview].daylight #viewer::after {
+html[data-android-preview].daylight #viewer:not(:has(.reader-page[inert]))::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -507,62 +511,155 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   color: #646473;
   font-size: 12px;
 }
+.reader-page {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: #101216;
+  overflow: clip;
+  transition:
+    transform 210ms ease,
+    border-radius 210ms ease,
+    box-shadow 210ms ease;
+}
+.reader-page[inert] {
+  transform: translateX(var(--sidebar-width));
+  border-radius: 44px;
+  box-shadow: -5px 0 22px #1020381c;
+  transition-duration: 280ms;
+}
+.reader-page::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  background: white;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms ease;
+}
+.reader-page[inert]::after {
+  opacity: 0.54;
+}
+.reader-page[inert] .sidebar-open {
+  visibility: hidden;
+}
+.reader-page[inert] ~ .system > * {
+  color: #101721;
+  filter: none;
+}
+#viewer .reader-page[inert] ~ .system::after {
+  background: #101721;
+  box-shadow: none;
+}
+.sidebar-open {
+  position: absolute;
+  top: calc(var(--safeTop) + var(--air));
+  left: var(--edge-left);
+  color: white;
+  touch-action: manipulation;
+}
+.sidebar-open svg,
+.sek-lens {
+  filter: drop-shadow(0 0 1px #031523b3) drop-shadow(0 1px 2px #0315238c);
+}
+.sidebar-open[data-paper] svg,
+#viewer[data-overlay='paper'] .sek-lens {
+  color: #262b33;
+  filter: drop-shadow(0 0 1px white) drop-shadow(0 0 1px white) drop-shadow(0 0 2px white);
+}
+.sidebar-open:active svg {
+  transform: scale(0.9);
+}
+.sidebar-layer {
+  position: absolute;
+  inset: 0;
+}
+#sidebar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--sidebar-width);
+  background: white;
+  transition:
+    transform 280ms ease,
+    opacity 240ms ease;
+}
+[inert] > #sidebar {
+  opacity: 0;
+  transform: translateX(-18%);
+}
+.sidebar-dismiss {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  width: calc(100% - var(--sidebar-width));
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  outline-offset: -3px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
 #topsearch {
   position: absolute;
-  left: 50%;
+  right: var(--edge-right);
   top: calc(var(--safeTop) + var(--air));
   z-index: 6;
-  width: min(100%, 266px);
+  width: min(248px, 100% - 56px - var(--edge-left) - var(--edge-right));
   height: 48px;
-  transform: translateX(-50%);
   margin: 0;
-  display: grid;
-  place-items: center;
+  display: flex;
+  justify-content: flex-end;
   pointer-events: none;
 }
-#topsearch .search-glass {
+.search-shell {
   width: 48px;
   --say: 0;
+  --glaze: 0;
   position: relative;
   isolation: isolate;
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  overflow: clip;
-  border-radius: 18px;
-  pointer-events: auto;
   height: 48px;
-  max-width: calc(100% - 10px);
+  max-width: 100%;
+  color: white;
+  pointer-events: auto;
+}
+#topsearch .search-glass {
+  position: absolute;
+  inset: 5px 0;
+  height: 38px;
+  border-radius: 19px;
+  opacity: var(--glaze);
+  overflow: clip;
+  pointer-events: none;
   background: rgb(250 253 255 / 0.085);
   border: 0;
-  color: white;
   box-shadow:
     0 3px 14px rgba(0, 24, 36, 0.14),
     0 1px 2px #0929390d,
     inset 0 0 0 1px #f3ffff69,
     inset 0 1.1px 1.2px #ffffff7a,
     inset 0 -1.5px 3px #79a8d322;
-  transform: translate3d(var(--dx, 0px), var(--dy, 0px), 0) scale(1);
-  transform-origin: 50% 50%;
-  transition:
-    transform 0.14s cubic-bezier(0.18, 0.75, 0.26, 1),
-    box-shadow 0.16s;
-  touch-action: manipulation;
 }
 #topsearch .search-glass:not([data-glass-ready]) {
-  backdrop-filter: blur(3px) saturate(130%);
-  -webkit-backdrop-filter: blur(3px) saturate(130%);
+  backdrop-filter: blur(6px) saturate(130%);
+  -webkit-backdrop-filter: blur(6px) saturate(130%);
 }
-#topsearch[data-phase='press'] .search-glass {
-  transform: scale(0.93);
+#topsearch[data-phase='press'] .sek-lens {
+  transform: scale(0.88);
   transition-duration: 90ms;
 }
 #topsearch[data-phase='shown'] .search-glass {
   background: rgb(14 40 53 / 0.15);
 }
-#viewer[data-overlay='paper'] #topsearch .search-glass {
+#viewer[data-overlay='paper'] .search-shell {
   color: #262b33;
+}
+#viewer[data-overlay='paper'] #topsearch .search-glass {
   background: #ffffff90;
   box-shadow:
     0 4px 14px #1a334413,
@@ -575,7 +672,8 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   background: #ffffffba;
 }
 .seek-action,
-.send {
+.send,
+.sidebar-open {
   flex: none;
   display: grid;
   place-items: center;
@@ -588,10 +686,9 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   cursor: pointer;
   outline-offset: 2px;
 }
-/* Keep the lens centred through the last few pixels of spring recoil. */
 .seek-action {
   position: absolute;
-  left: min(0px, calc(50% - 24px));
+  left: 0;
   top: 0;
   touch-action: manipulation;
 }
@@ -603,8 +700,8 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   outline: 2px solid #78bbff;
 }
 .sek-lens {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   stroke: currentColor;
   stroke-width: 1.5;
   stroke-linecap: round;
@@ -612,10 +709,10 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   transition:
     stroke-width 0.23s ease,
     transform 0.22s ease;
-  filter: drop-shadow(0 0.8px 1.5px #06263a60);
 }
-#viewer[data-overlay='paper'] .sek-lens {
-  filter: none;
+#topsearch[data-phase='shown'] .sek-lens {
+  width: 19px;
+  height: 19px;
 }
 #topsearch[data-ink='true'] .sek-lens {
   stroke-width: 1.85;
@@ -636,7 +733,7 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   max-width: 100%;
   width: 100%;
   min-width: 0;
-  min-height: 42px;
+  height: 38px;
   background: none;
   border: 0;
   outline: none;
@@ -687,6 +784,9 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
 }
 .notice {
   position: absolute;
+  right: 0;
+  width: max-content;
+  max-width: calc(100cqw - 32px);
   top: 61px;
   font-size: 14px;
   color: white;
@@ -694,6 +794,14 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   border: 1px solid #fff3;
   border-radius: 22px;
   padding: 10px 15px;
+}
+.account-wave {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
 }
 .sheet-pad {
   position: absolute;
@@ -707,7 +815,6 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   margin-left: -107px;
   width: 214px;
   isolation: isolate;
-  color: #181929;
   box-shadow: 0 8px 32px #0f23302a;
   padding: 7px;
 }
@@ -741,7 +848,12 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   margin-left: auto;
   color: #1281fa;
 }
+.account-sheet[data-glass-tone='dark'] button svg {
+  color: #87c6ff;
+}
 @media (prefers-reduced-motion: reduce) {
+  #viewer .reader-page,
+  #viewer .reader-page::after,
   #viewer #topsearch *,
   #viewer .dock *,
   #viewer aside {
@@ -846,7 +958,9 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   }
 }
 
-#topsearch .search-glass:has(.seek-action:focus-visible, .send:focus-visible) {
+#topsearch .search-shell:has(.seek-action:focus-visible, .send:focus-visible),
+.sidebar-open:focus-visible {
+  border-radius: 22px;
   outline: 2px solid #78bbff;
   outline-offset: 2px;
 }

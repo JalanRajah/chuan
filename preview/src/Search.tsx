@@ -7,31 +7,39 @@ import { resolveSearch, type SiteSearch } from './platform'
 const clamp = (n: number) => Math.max(0, Math.min(1, n))
 const noMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
-// One centred object with a fixed 14px lens inset. Bencho Seek, spring 20.
+// The right edge stays fixed as the lens slides to the leading edge of the field.
 // Step at 60Hz, interpolate for faster displays and conserve velocity on reversals.
 function useWidth(expanded: boolean, root: React.RefObject<HTMLFormElement | null>) {
+  const [retained, retain] = useState(false)
   const x = useRef(48),
     v = useRef(0)
   useEffect(() => {
-    const item = root.current?.querySelector<HTMLElement>('.search-glass')
+    const item = root.current?.querySelector<HTMLElement>('.search-shell')
     if (!item) return
+    if (expanded) retain(true)
+    const glass = item.querySelector<HTMLElement>('.search-glass')
     const goal = expanded ? 240 : 48
     const draw = (width: number) => {
       item.style.width = width.toFixed(3) + 'px'
       item.style.setProperty('--say', String(clamp(((width - 48) / 192 - 0.55) / 0.45)))
-      item.dispatchEvent(new Event('glass-measure'))
+      item.style.setProperty('--glaze', String(clamp((width - 48) / 72)))
+      glass?.dispatchEvent(new Event('glass-measure'))
     }
     const settle = () => {
       x.current = goal
       v.current = 0
       draw(goal)
+      if (!expanded) retain(false)
       return false
     }
     if (noMotion()) {
       settle()
       return
     }
-    if (x.current === goal && !v.current) return
+    if (x.current === goal && !v.current) {
+      if (!expanded) retain(false)
+      return
+    }
     let last = performance.now(),
       budget = 0,
       id = 0
@@ -58,6 +66,7 @@ function useWidth(expanded: boolean, root: React.RefObject<HTMLFormElement | nul
     id = requestAnimationFrame(pump)
     return () => cancelAnimationFrame(id)
   }, [root, expanded])
+  return expanded || retained
 }
 export function Search({
   site,
@@ -79,7 +88,7 @@ export function Search({
   const [busy, typing] = useState(false)
   const show = phase === 'shown',
     idle = phase === 'closed'
-  useWidth(show, area)
+  const glassVisible = useWidth(show, area)
   const wasFilled = useRef(false)
   const [notice, tell] = useState('')
   const name = site.label,
@@ -128,10 +137,11 @@ export function Search({
   )
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.isComposing || e.keyCode === 229 || composing.current) return
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || composing.current) return
       if (e.key === 'Escape' && !idle) {
         e.preventDefault()
-        close(true)
+        // Restore keyboard focus only on a physical Escape. Android Back synthesizes this event.
+        close(e.isTrusted)
       }
       if (
         (e.ctrlKey || e.metaKey) &&
@@ -146,32 +156,6 @@ export function Search({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [idle, close, start])
-  useEffect(() => {
-    const a = area.current
-    if (!a) return
-    function lean(xx: number, yy: number) {
-      a!.style.setProperty('--dx', xx + 'px')
-      a!.style.setProperty('--dy', yy + 'px')
-    }
-    const reset = () => lean(0, 0)
-    reset()
-    if (!idle || noMotion()) return
-    function move(e: PointerEvent) {
-      if (e.pointerType !== 'mouse' || e.buttons) return
-      const r = a!.getBoundingClientRect()
-      const x = e.clientX - r.left - r.width / 2,
-        y = e.clientY - r.top - r.height / 2
-      const dist = Math.hypot(x, y)
-      const pull = dist > 0 && dist < 110 ? (4.5 * (1 - dist / 110) ** 1.4) / dist : 0
-      lean(x * pull, y * pull)
-    }
-    document.addEventListener('pointermove', move, { passive: true })
-    document.addEventListener('pointerleave', reset)
-    return () => {
-      document.removeEventListener('pointermove', move)
-      document.removeEventListener('pointerleave', reset)
-    }
-  }, [idle])
   function submit() {
     const term = field.current?.value.trim() || ''
     if (composing.current || performance.now() - lastIme.current < 35) return
@@ -230,18 +214,25 @@ export function Search({
         }
       }}
     >
-      <GlassCard
-        surface="clear"
-        adaptive={false}
-        live={webVideo}
-        className="search-glass rounded-[18px]"
-        tint={0.08}
-        blur={1}
-        tintAmount="clear"
-      >
+      <div className="search-shell">
+        {glassVisible && (
+          <GlassCard
+            surface="clear"
+            adaptive={false}
+            live={webVideo}
+            className="search-glass rounded-[19px]"
+            tint={0.08}
+            blur={1}
+            tintAmount="clear"
+            aria-hidden="true"
+          >
+            {null}
+          </GlassCard>
+        )}
         <button
           type="button"
           className="seek-action"
+          data-glass-skip=""
           aria-label={idle ? phrase : has ? '用 ' + name + ' 搜索' : '收起搜索'}
           tabIndex={idle ? 0 : -1}
           aria-expanded={!idle}
@@ -272,6 +263,7 @@ export function Search({
         </button>
         <input
           ref={field}
+          data-glass-skip=""
           type="search"
           id="keyword"
           inputMode="search"
@@ -315,6 +307,7 @@ export function Search({
             type="submit"
             aria-label={'提交到 ' + name}
             className="send"
+            data-glass-skip=""
             onMouseDown={(e) => e.preventDefault()}
           >
             <span>
@@ -322,7 +315,7 @@ export function Search({
             </span>
           </button>
         )}
-      </GlassCard>
+      </div>
       {notice && (
         <div className="notice" role="status">
           {notice}

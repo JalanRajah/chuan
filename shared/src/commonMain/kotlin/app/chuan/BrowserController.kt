@@ -57,6 +57,7 @@ interface AccountSessions {
 }
 
 sealed interface Panel {
+    data object Sidebar : Panel
     class Accounts(val network: Network) : Panel {
         var choices by mutableStateOf<AccountList?>(null)
             internal set
@@ -141,9 +142,15 @@ class BrowserController(
     }
 
     fun display(next: Panel?) {
-        if (busy || next is Panel.Accounts || (readingOnly && next != null)) return
+        if (busy || next is Panel.Accounts || next is Panel.Sidebar || (readingOnly && next != null)) return
         if ((panel == null) != (next == null)) web.cover(next != null)
         panel = next
+    }
+
+    fun openSidebar() {
+        if (panel != null || busy || page.loginVisible) return
+        panel = Panel.Sidebar
+        web.cover(true)
     }
 
     fun openAccounts() {
@@ -177,16 +184,19 @@ class BrowserController(
         }
     }
 
-    fun chooseAccount(id: String?) {
-        val picker = panel as? Panel.Accounts ?: return
-        val choices = picker.choices ?: return
-        if (picker.naming || picker.network != page.network) return
-        if (id == null && !choices.currentSaved || id != null && choices.saved.none { it.id == id }) return
-        try {
+    /** True only after switching to a different saved account on the selected platform. */
+    fun chooseAccount(id: String?): Boolean {
+        val picker = panel as? Panel.Accounts ?: return false
+        val choices = picker.choices ?: return false
+        if (picker.naming || picker.network != page.network) return false
+        if (id == null && !choices.currentSaved || id != null && choices.saved.none { it.id == id }) return false
+        return try {
             if (id != choices.active) (web as AccountSessions).switchAccount(picker.network, id)
             dismiss()
+            id != null && id != choices.active
         } catch (_: Exception) {
             message("无法切换账号，请稍后重试")
+            false
         }
     }
 

@@ -106,16 +106,13 @@ internal class BrowserProfiles(private val prefs: SharedPreferences) {
         }
     }
 
-    /** This path runs inside a long press. Never decode an image here. */
-    fun list(site: Network): AccountList {
-        val current = active(site)
-        return AccountList(current, saved(site).map { id ->
-            LocalAccount(id, prefs.getString("name:$id", null).orEmpty(),
-                prefs.getString("handle:$id", null).orEmpty(),
-                prefs.getInt("unread:$id", -1).takeIf { it >= 0 },
-                prefs.getString("avatar:$id", null)?.let(avatars::get))
-        })
-    }
+    // No image decoding on the UI thread. Only use an already available thumbnail.
+    private fun account(id: String) = LocalAccount(id, prefs.getString("name:$id", null).orEmpty(),
+        prefs.getString("handle:$id", null).orEmpty(),
+        prefs.getInt("unread:$id", -1).takeIf { it >= 0 },
+        prefs.getString("avatar:$id", null)?.let(avatars::get))
+
+    fun list(site: Network) = AccountList(active(site), saved(site).map(::account))
 
     /** Read-only worker step. Never create a profile or commit preferences here. */
     fun withAvatars(list: AccountList, cache: LruCache<String, ImageBitmap> = avatars) = list.copy(saved = list.saved.map { item ->

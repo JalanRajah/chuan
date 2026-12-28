@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.luminance
 
 @Composable
 internal fun PlatformIcon(network: Network, modifier: Modifier, selectedInk: Color? = null) {
@@ -119,7 +120,7 @@ internal fun PlatformIcon(network: Network, modifier: Modifier, selectedInk: Col
     }
 }
 
-internal enum class Symbol { BACK, FORWARD, RELOAD, BOOKMARK, SHELF, RESET, INFO, CLOSE, OPEN, ADD, LINK }
+internal enum class Symbol { BACK, FORWARD, RELOAD, BOOKMARK, SHELF, RESET, INFO, CLOSE, OPEN, ADD, LINK, MENU }
 
 @Composable
 internal fun Glyph(symbol: Symbol, modifier: Modifier, filled: Boolean = false) {
@@ -130,6 +131,15 @@ internal fun Glyph(symbol: Symbol, modifier: Modifier, filled: Boolean = false) 
             fun line(x: Float, y: Float, endX: Float, endY: Float) =
                 drawLine(ink, Offset(x, y), Offset(endX, endY), pen.width, StrokeCap.Round)
             when (symbol) {
+                Symbol.MENU -> {
+                    val contrast = if (ink.luminance() > .5f) Color.Black.copy(.46f) else Color.White.copy(.84f)
+                    for (y in 7..17 step 5) {
+                        val left = Offset(4f, y.toFloat())
+                        val right = Offset(20f, y.toFloat())
+                        drawLine(contrast, left, right, 3.4f, StrokeCap.Round)
+                        drawLine(ink, left, right, 2f, StrokeCap.Round)
+                    }
+                }
                 Symbol.BACK, Symbol.FORWARD -> {
                     val start = if (symbol == Symbol.BACK) 15f else 9f
                     line(start, 5f, 24f - start, 12f)

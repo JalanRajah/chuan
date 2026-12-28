@@ -99,8 +99,11 @@ class BrowserScreenTest {
         var ig = AccountList("a", listOf(LocalAccount("a", "Adam", "@adam", 1),
             LocalAccount("b", "Priya", "@priya", 123)))
         var x = AccountList("x1", emptyList())
-        override fun readAccounts(network: Network, update: (AccountList) -> Unit) =
+        var reads = 0
+        override fun readAccounts(network: Network, update: (AccountList) -> Unit) {
+            reads++
             update(if (network == Network.INSTAGRAM) ig else x)
+        }
         override fun switchAccount(network: Network, id: String?) {
             switches += id
             ig = ig.copy(active = id ?: "new")
@@ -277,27 +280,45 @@ class BrowserScreenTest {
         verify(255)
     }
 
-    @Test fun slowContentWarningKeepsTheSiteInteractiveAndOffersDismissAndRetry() {
-        val loading = PageState(Network.INSTAGRAM, progress = 100, slowLoading = true)
+    @Test fun switchingSitesAndSlowLoadsKeepThePageTappableWithoutLoadingOverlays() {
         ui.runOnIdle {
             rendered = BrowserController(session, null, ui.activity.lifecycleScope, {})
             browser.start()
-            browser.receive(loading)
         }
-        ui.onNodeWithText("网页加载较慢").assertIsDisplayed()
-        ui.onNodeWithText("外部打开").assertDoesNotExist()
-        ui.onNodeWithTag("website").performTouchInput { click(center) }
-        ui.onNodeWithText("关闭").performClick()
-        ui.onNodeWithText("网页加载较慢").assertDoesNotExist()
+        val progress = ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+        val site = ui.onNodeWithTag("website")
+        var taps = 0
+        for ((index, network) in Network.entries.withIndex()) {
+            val tab = ui.onNodeWithContentDescription(network.title)
+            if (index > 0) tab.performClick()
+            val layout = if (network == Network.DOUYIN) PageLayout.VIDEO else PageLayout.FEED
+            val pending = PageState(network, progress = 65, waitingForContent = true, layout = layout)
+            val committed = pending.copy(waitingForContent = false)
+            ui.runOnIdle { browser.receive(pending.copy(progress = 1)) }
+            val bounds = site.fetchSemanticsNode().boundsInRoot
+            // WebView can report partial progress even after the first visible commit.
+            val states = listOf(
+                pending, pending.copy(slowLoading = true),
+                committed, committed.copy(progress = 100, slowLoading = true)
+            )
+            for (page in states) {
+                ui.runOnIdle { browser.receive(page) }
+                ui.onNodeWithText("网页加载较慢").assertDoesNotExist()
+                ui.onNodeWithText("重试").assertDoesNotExist()
+                ui.onNodeWithText("关闭").assertDoesNotExist()
+                ui.onNodeWithText("外部打开").assertDoesNotExist()
+                progress.assertDoesNotExist()
+                tab.assertIsSelected()
+                assertEquals(bounds, site.fetchSemanticsNode().boundsInRoot)
+                site.performTouchInput { click(Offset(centerX, 24.dp.toPx())) }
+                taps++
+            }
+        }
         ui.runOnIdle {
-            assertEquals(1, pageTaps)
+            assertEquals(taps, pageTaps)
             assertTrue(actions.isEmpty())
-            browser.receive(loading.copy(slowLoading = false, waitingForContent = true))
+            assertFalse(covered)
         }
-        ui.onNodeWithText("重试").assertDoesNotExist()
-        ui.runOnIdle { browser.receive(loading) }
-        ui.onNodeWithText("重试").performClick()
-        ui.runOnIdle { assertEquals(listOf(Navigation.RELOAD), actions) }
     }
 
     @Test fun readerKeepsTheBarInPlaceAndExposesOnlyRetryOnErrors() {
@@ -319,7 +340,54 @@ class BrowserScreenTest {
         }
         ui.onNodeWithText("外部打开").assertDoesNotExist()
         ui.onNodeWithText("重试").performClick()
-        ui.runOnIdle { assertEquals(listOf(Navigation.RELOAD), actions) }
+        ui.runOnIdle {
+            assertEquals(listOf(Navigation.RELOAD), actions)
+            browser.receive(PageState(Network.DOUYIN, progress = 30, waitingForContent = true))
+        }
+        ui.onNodeWithText("重试").assertDoesNotExist()
+        ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun emptySidebarDismissesWithoutReadingAccountsOrTouchingThePage() {
+        ui.runOnIdle {
+            visits.clear()
+            rendered = BrowserController(picker, null, ui.activity.lifecycleScope, { fail(it) })
+            browser.start()
+        }
+        val open = ui.onNodeWithContentDescription("打开侧边栏")
+        val pane = ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "侧边栏"))
+        val siteBounds = ui.onNodeWithTag("website").fetchSemanticsNode().boundsInRoot
+        val button = open.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp).fetchSemanticsNode().boundsInRoot
+        assertTrue(button.right < siteBounds.width / 4 && button.bottom < siteBounds.height / 4)
+        open.performTouchInput { click() }
+        pane.assertIsDisplayed().assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+        ui.onNodeWithText("Adam").assertDoesNotExist()
+        ui.onNodeWithText("@adam").assertDoesNotExist()
+        ui.onNodeWithText("应用").assertDoesNotExist()
+        ui.onNodeWithContentDescription("关闭侧边栏").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Instagram").assertDoesNotExist()
+        ui.runOnIdle { assertTrue(covered) }
+        ui.onRoot().performTouchInput { click(Offset(width * .90f, centerY)) }
+        pane.assertDoesNotExist()
+        ui.runOnIdle { assertFalse(covered); assertEquals(0, pageTaps) }
+        assertEquals(siteBounds, ui.onNodeWithTag("website").fetchSemanticsNode().boundsInRoot)
+        ui.onNodeWithContentDescription("X").performClick()
+        open.performClick()
+        pane.assertIsDisplayed()
+        ui.onNodeWithText("x.com").assertDoesNotExist()
+        pane.performKeyInput { pressKey(Key.Escape) }
+        pane.assertDoesNotExist()
+        open.performClick()
+        pane.performSemanticsAction(SemanticsActions.Dismiss)
+        pane.assertDoesNotExist()
+        ui.onNodeWithContentDescription("X").assertIsSelected()
+        ui.runOnIdle {
+            assertEquals(0, picker.reads)
+            assertEquals(listOf(Network.INSTAGRAM, Network.X), visits)
+            assertTrue(actions.isEmpty())
+            assertFalse(covered)
+        }
     }
 
     @Test fun floatingBarLeavesTheFullViewportTappableOutsideItsBounds() {
@@ -330,7 +398,7 @@ class BrowserScreenTest {
         val x = ui.onNodeWithContentDescription("X")
         ui.onNodeWithContentDescription("功能菜单").assertDoesNotExist()
         ui.onNodeWithText("本机收藏").assertDoesNotExist()
-        ui.onAllNodes(hasClickAction()).assertCountEquals(4)
+        ui.onAllNodes(hasClickAction()).assertCountEquals(5)
         val first = ig.fetchSemanticsNode().boundsInRoot
         val red = ui.onNodeWithContentDescription("小红书").fetchSemanticsNode().boundsInRoot
         val last = ui.onNodeWithContentDescription("抖音").fetchSemanticsNode().boundsInRoot

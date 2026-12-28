@@ -21,10 +21,14 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
@@ -46,7 +50,7 @@ private val dividerSpace = 5.dp
 /** Grow from the selected icon without changing the size or position of the dock. */
 @Composable
 internal fun BoxWithConstraintsScope.GlassAccountPicker(
-    controller: BrowserController, bottom: Dp, backdrop: AccountBackdrop?
+    controller: BrowserController, bottom: Dp, backdrop: AccountBackdrop?, onSwitched: (Offset) -> Unit
 ) {
     val open = controller.panel as? Panel.Accounts
     var retained by remember { mutableStateOf<Panel.Accounts?>(null) }
@@ -151,11 +155,16 @@ internal fun BoxWithConstraintsScope.GlassAccountPicker(
                 key(account.id) {
                     val active = account.id == choices.active
                     val order = if (up) choices.saved.lastIndex - i else i
+                    var row by remember { mutableStateOf<LayoutCoordinates?>(null) }
                     AccountRow(account, i, active, Modifier.graphicsLayer {
                         val t = (progress.value * 1.9f - .19f - minOf(order, 7) * .05f).coerceIn(0f, 1f)
                         alpha = t
                         translationY = (if (up) 1 else -1) * (1 - t) * 10.dp.toPx()
-                    }) { controller.chooseAccount(account.id) }
+                    }.onGloballyPositioned { row = it }) {
+                        // Measure before dismissing: the dock can move, flip the card or scroll its rows.
+                        val center = row?.takeIf { it.isAttached }?.boundsInRoot()?.center
+                        if (controller.chooseAccount(account.id) && center != null) onSwitched(center)
+                    }
                 }
             }
         }

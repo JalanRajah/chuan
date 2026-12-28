@@ -70,6 +70,56 @@ class BrowserTest {
         assertEquals(current, (browser.panel as Panel.Accounts).choices)
     }
 
+    @Test fun onlyAnAcceptedSwitchToAnotherSavedAccountStartsTheWave() = runTest {
+        val changes = mutableListOf<String?>()
+        val messages = mutableListOf<String>()
+        val session = object : WebSession by web, AccountSessions {
+            override fun readAccounts(network: Network, update: (AccountList) -> Unit) {
+                update(AccountList("a", listOf(LocalAccount("a", "A"), LocalAccount("b", "B"))))
+            }
+            override fun saveCurrent(network: Network, nickname: String): AccountList = fail("Unexpected save")
+            override fun switchAccount(network: Network, id: String?) {
+                if (id == "b" && changes.isEmpty()) error("Profile unavailable")
+                changes += id
+            }
+        }
+        val browser = BrowserController(session, null, this, { messages += it })
+        browser.start()
+        assertFalse(browser.chooseAccount("b"))
+        browser.openAccounts()
+        assertFalse(browser.chooseAccount("missing"))
+        assertFalse(browser.chooseAccount("b"))
+        assertEquals(1, messages.size)
+        assertIs<Panel.Accounts>(browser.panel)
+        assertFalse(browser.chooseAccount("a"))
+        assertNull(browser.panel)
+        browser.openAccounts()
+        assertFalse(browser.chooseAccount(null))
+        browser.openAccounts()
+        assertTrue(browser.chooseAccount("b"))
+        assertNull(browser.panel)
+        assertFalse(browser.chooseAccount("b"))
+        assertEquals(listOf(null, "b"), changes)
+    }
+
+    @Test fun sidebarCoversOnceAndConsumesBackBeforePageHistory() = runTest {
+        val browser = BrowserController(web, null, this, { fail(it) })
+        browser.start()
+        web.history = 1
+        browser.openSidebar()
+        browser.openSidebar()
+        assertIs<Panel.Sidebar>(browser.panel)
+        browser.select(x)
+        assertEquals(ig, browser.page.network)
+        assertTrue(browser.back())
+        assertNull(browser.panel)
+        assertEquals(listOf(true, false), web.coverChanges)
+        assertEquals(1, web.history)
+        assertTrue(browser.back())
+        assertEquals(0, web.history)
+        assertTrue(web.commands.isEmpty())
+    }
+
     @Test fun readerKeepsViewingAndHistoryWithoutOpeningToolsOrModifyingData() = runTest {
         val browser = BrowserController(web, null, this, { fail(it) })
         browser.start()

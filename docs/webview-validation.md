@@ -61,7 +61,8 @@ stateDiagram-v2
 | `BrowserBindingTest` | 保留真实的 Profile 工厂、阅读脚本与设置流程，替换系统能力查询和绑定调用。分别注入缺失多 Profile、绑定抛错和脚本注册异常 |
 | `BrowserEngineTest`、`BrowserProfilesTest` | 四站切换、换号峰值、旧头像结果、取消恢复、编辑页保留和后台回收 |
 | `DocumentLoadTest`、`BrowserTabsTest` | 主文档地址滞后、限流、证书拒绝、重定向、历史及错误恢复 |
-| `BrowserStartupTest`、`PageObservationTest` | 首次选择、暂停时钟、视觉回调和慢加载提示 |
+| `BrowserStartupTest`、`PageObservationTest` | 首次选择、暂停时钟、视觉回调和慢加载状态 |
+| `BrowserScreenTest` | 四个平台切换和等待期间不显示加载进度条或慢加载提示，网页顶部可点按，主页面加载失败时保留重试入口 |
 | `WebKitStartupTest` | 仅在 1.16.0 构建内编译。用测试替身模拟预热立即抛错、延迟报错，以及早于启动回调的选站 |
 
 运行 `./gradlew :app:testDebugUnitTest -Pchuan.nextWebKit=true` 检查仅升级类库的路径，再改为 `-Pchuan.warmUp=true` 验证启动入口接入。测试替身不连接站点，无法测量实际渲染速度、存储隔离或可听音频。

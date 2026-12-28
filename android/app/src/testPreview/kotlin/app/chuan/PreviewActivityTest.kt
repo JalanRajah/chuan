@@ -52,7 +52,7 @@ class PreviewActivityTest {
             val viewer = frame.getChildAt(0) as WebView
             val insets = WindowInsetsCompat.Builder()
                 .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 72, 0, 48))
-                .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(0, 96, 0, 0))
+                .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(80, 96, 24, 0))
                 .build()
 
             ViewCompat.dispatchApplyWindowInsets(frame, insets)
@@ -63,6 +63,8 @@ class PreviewActivityTest {
             val script = requireNotNull(shadowOf(viewer).lastEvaluatedJavascript)
             assertTrue(script.contains("--android-top") && script.contains("96 / devicePixelRatio"))
             assertTrue(script.contains("--android-bottom") && script.contains("48 / devicePixelRatio"))
+            assertTrue(script.contains("--android-left") && script.contains("80 / devicePixelRatio"))
+            assertTrue(script.contains("--android-right") && script.contains("24 / devicePixelRatio"))
         } finally {
             controller.pause().stop().destroy()
         }

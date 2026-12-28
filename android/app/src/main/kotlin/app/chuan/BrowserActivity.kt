@@ -88,7 +88,8 @@ class BrowserActivity : ComponentActivity(), BrowserWindow {
             setContent {
                 // White system icons stay readable over the reader's shaded edges.
                 val night = LocalConfiguration.current.uiMode and Configuration.UI_MODE_NIGHT_MASK
-                val darkIcons = !controller.edgeToEdge && night != Configuration.UI_MODE_NIGHT_YES
+                val darkIcons = (!controller.edgeToEdge || controller.panel is Panel.Sidebar) &&
+                    night != Configuration.UI_MODE_NIGHT_YES
                 LaunchedEffect(darkIcons) {
                     WindowCompat.getInsetsController(window, stack).apply {
                         isAppearanceLightStatusBars = darkIcons
