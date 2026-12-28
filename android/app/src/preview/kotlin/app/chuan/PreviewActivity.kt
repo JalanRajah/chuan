@@ -8,6 +8,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -16,11 +17,17 @@ import androidx.webkit.WebViewAssetLoader
 /** The preview variant has no network permission, social sessions or JavaScript bridge. */
 class PreviewActivity : Activity() {
     private lateinit var viewer: WebView
+    private var safeArea = Insets.NONE
+    private val previewUrl = "https://appassets.androidplatform.net/assets/Chuan-Brand.html"
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
         val loader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
@@ -36,17 +43,36 @@ class PreviewActivity : Activity() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
                     loader.shouldInterceptRequest(request.url)
+
+                override fun onPageFinished(view: WebView, url: String) {
+                    if (url == previewUrl) applySafeArea()
+                }
             }
         }
         val frame = FrameLayout(this)
-        ViewCompat.setOnApplyWindowInsetsListener(frame) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            if (bars != safeArea) {
+                safeArea = bars
+                applySafeArea()
+            }
             insets
         }
         frame.addView(viewer)
         setContentView(frame)
-        viewer.loadUrl("https://appassets.androidplatform.net/assets/Chuan-Brand.html")
+        viewer.loadUrl(previewUrl)
+    }
+
+    // Only floating controls need insets. Keep the WebView itself edge to edge.
+    private fun applySafeArea() {
+        if (viewer.url != previewUrl) return
+        viewer.evaluateJavascript(
+            """
+            document.documentElement.style.setProperty('--android-top', (${safeArea.top} / devicePixelRatio) + 'px');
+            document.documentElement.style.setProperty('--android-bottom', (${safeArea.bottom} / devicePixelRatio) + 'px');
+            """.trimIndent(),
+            null,
+        )
     }
 
     override fun onPause() {

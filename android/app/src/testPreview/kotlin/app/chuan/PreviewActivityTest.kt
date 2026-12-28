@@ -4,6 +4,9 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,6 +39,30 @@ class PreviewActivityTest {
                 assertTrue(client.shouldOverrideUrlLoading(viewer, external))
                 assertNull(client.shouldInterceptRequest(viewer, external))
             }
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun systemBarsOnlyInsetTheFloatingControls() {
+        val controller = Robolectric.buildActivity(PreviewActivity::class.java).setup()
+        try {
+            val content = controller.get().findViewById<ViewGroup>(android.R.id.content)
+            val frame = content.getChildAt(0) as ViewGroup
+            val viewer = frame.getChildAt(0) as WebView
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 72, 0, 48))
+                .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(0, 96, 0, 0))
+                .build()
+
+            ViewCompat.dispatchApplyWindowInsets(frame, insets)
+            viewer.webViewClient.onPageFinished(viewer, shadowOf(viewer).lastLoadedUrl)
+
+            assertEquals(0, frame.paddingTop)
+            assertEquals(0, frame.paddingBottom)
+            val script = requireNotNull(shadowOf(viewer).lastEvaluatedJavascript)
+            assertTrue(script.contains("--android-top") && script.contains("96 / devicePixelRatio"))
+            assertTrue(script.contains("--android-bottom") && script.contains("48 / devicePixelRatio"))
         } finally {
             controller.pause().stop().destroy()
         }

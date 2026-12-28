@@ -17,7 +17,9 @@ Android 上的 Instagram、X、小红书和抖音专用浏览器。默认打开 
 adb shell am start -n app.chuan.browser.preview/app.chuan.AccountPreviewActivity
 ```
 
-**Chuan Preview** 默认入口直接打开[离线样例](preview/)，Instagram 使用本地短视频，X 使用静态图文。应用不申请联网权限，无需登录或安装 Node.js。构建时只会从 `preview/` 打包 `Chuan-Brand.html`。也可以[下载该文件](https://github.com/JalanRajah/chuan/raw/refs/heads/main/preview/Chuan-Brand.html)在浏览器里打开。
+**Chuan Preview** 直接打开[四平台离线预览](preview/)。默认显示 Instagram，点底栏第二个图标可看 X。四个平台都让内容铺满屏幕，顶部的玻璃搜索框在原位展开。切换平台会清空搜索词。预览应用不申请联网权限，提交时只显示本地提示，无需登录或安装 Node.js。
+
+同一条 `main` 分支包含上述构建变体。新搜索框目前只在 `preview` 中，Gradle 会从 `preview/` 打包单文件 `Chuan-Brand.html`。也可以[下载该文件](https://github.com/JalanRajah/chuan/raw/refs/heads/main/preview/Chuan-Brand.html)在浏览器里打开。使用独立浏览器时，主动提交搜索会在新标签页打开当前平台的搜索网址。
 
 **Chuan Browser** 以阅览模式打开真实网站。可滚动看帖、打开图文和播放视频，点按或横向拖动玻璃底栏切换平台，上下拖动可移动底栏。长按当前平台图标打开账号列表。本机收藏、系统分享导入和媒体上传暂时停用。
 

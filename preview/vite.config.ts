@@ -6,7 +6,7 @@ export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss()],
   build: {
-    assetsInlineLimit: 2_000_000,
+    assetsInlineLimit: 6_000_000,
     license: { fileName: 'dependencies.md' },
     chunkSizeWarningLimit: 3000,
     rolldownOptions: { output: { codeSplitting: false } },

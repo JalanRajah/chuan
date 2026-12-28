@@ -1,34 +1,34 @@
-# Chuan 离线预览 · 品牌图标与蓝色选中态
+# Chuan 全屏站内搜索预览
 
-未选中时，Instagram 用彩色渐变图标，X 用黑底白标。选中时只显示蓝色线标，保留 Clear 透明玻璃和原有的按压透镜。
+![X、Instagram、小红书、抖音展开搜索时的四个全屏样例](Platforms.png)
 
-这是 IG 和 X 的本地界面样例。预览只使用随附的视频和图片，无需登录或联网。Android 的 [preview 构建变体](../README.md#在-android-模拟器预览) 会打包当前目录下的 `Chuan-Brand.html`。其他构建变体使用真实网站。
+底栏从左到右为 Instagram、X、小红书和抖音。启动时先看到 Instagram 的冲浪画面。切换到 X 可以滚动阅读图文，小红书展示双列笔记，抖音播放本地短视频。帖子和账号均为示例。
 
-![Instagram 与 X 的透明玻璃底栏在深浅背景、视频和图片上的选中效果](Brand-Detail.png)
+## 运行
 
-## 体验
+- **Android 模拟器** 选用同一条 `main` 分支的 [`preview` 构建变体](../README.md#在-android-模拟器预览)。应用使用内置的 `Chuan-Brand.html`，无联网权限。提交搜索后会提示未发送搜索词。访问真实网页的 `debug` 变体沿用原有界面。
+- **浏览器** 下载 [Chuan-Brand.html](https://github.com/JalanRajah/chuan/raw/refs/heads/main/preview/Chuan-Brand.html) 并打开。预览内容都在单文件内，输入时没有远程请求。主动提交后会在新标签页打开当前平台的搜索网址，实际结果受平台登录和访问条件影响。
+- 在独立预览的网址末尾加上 `#ig`、`#x`、`#xhs` 或 `#dy` 可指定启动平台。
 
-[下载 Chuan-Brand.html](https://github.com/JalanRajah/chuan/raw/refs/heads/main/preview/Chuan-Brand.html)，保存后用浏览器打开，无需安装开发工具。Instagram 页可播放随附的短视频，X 页是静态图文示例。
+## 交互
 
-- 点按图标或左右拖动切换平台，上下拖动可调整底栏位置。
-- 点击视频可暂停或继续播放，拖动进度条可跳转。
-- 用键盘聚焦底栏后，可使用方向键、Home 和 End 切换平台。
+- 点击顶部正中的放大镜或按 Ctrl / Command + K，透明玻璃搜索框由 48 × 48 展开到 240 × 48，圆角 18。搜索框覆盖内容，不占用整行。按 Esc 收起。
+- 占位文字和查询目标跟随当前平台。切换平台会清空输入，并保留各自的阅读位置。再次点选当前平台可回到顶部。
+- 点按或横向拖动切换平台，竖向拖动调整底栏位置，长按当前平台可预览账号切换。底栏保留彩色应用图标，选中图标变为蓝色。键盘聚焦底栏后可用方向键、Home 和 End 切换。
+- 点击抖音视频可暂停或继续，拖动进度条可跳转。
 
-## 本地构建
+## 本地开发
 
-使用 Node.js 24 和 npm，在仓库的 `preview/` 目录中运行以下命令。
+在 `preview/` 下使用 Node.js 24 和 npm。
 
 ```sh
 npm ci
+npm test
 npm run build
 ```
 
-使用 `npm run dev` 可本地调试。`npm run build` 将脚本、样式、媒体和许可声明打包到 `dist/Chuan-Brand.html`。更新仓库中的单文件预览时，将构建结果复制到当前目录的 `Chuan-Brand.html`。
+`npm run dev` 启动开发服务器。要把修改同步给 Android 模拟器，将 `dist/Chuan-Brand.html` 复制到本目录覆盖 `Chuan-Brand.html`，再运行 `preview`。仅运行 Android 版无需前端工具链。
 
-## 实现
+`src/platform.ts` 描述各平台的搜索能力，`src/Search.tsx` 负责 [Seek](https://bencho.dev/blocks/seek?corner=18) 式展开动效和提交。未配置搜索的站点只显示提示。新增平台时要同时注册对应的底栏项和内容面板。
 
-- `src/main.tsx` 提供两个示例页面和只含图标的底栏，库内的文字标签保留给屏幕阅读器。
-- `src/style.css` 设置选中蓝色、普通图标色及尺寸。宽度为 412 像素时，底栏约为 110 × 48 像素。
-- `src/dock.ts` 处理上下拖动，避免竖向拖动误切换。横向交互交给 Tab Bar。
-- `src/lib` 基于 [GlassTabBar](https://liquidglass.onemorethink.dev/docs/tab-bar) 和 [GlassCard](https://liquidglass.onemorethink.dev/docs/card) 的 MIT 版源码。原版 Tab Bar 的 surface 不包含 clear。此处为其增加 Card 使用的 clear 材质，保留组件原有的液态透镜和弹簧参数。玻璃和透镜通过同一引擎绘制，视频帧直接参与折射。无 WebGL2 时使用透明 CSS 底色，系统开启减少动态效果时简化切换。
-- `LICENSES.txt` 列出素材来源与组件许可。前端依赖的许可随离线 HTML 一同提供。
+`src/lib` 基于 [GlassTabBar](https://liquidglass.onemorethink.dev/docs/tab-bar) 和 [GlassCard](https://liquidglass.onemorethink.dev/docs/card) 的 MIT 版源码。底栏沿用 Card 的透明材质和 Tab Bar 的弹簧透镜。无可用 WebGL2 时改用 CSS 玻璃，支持减少动态效果。[LICENSES.txt](LICENSES.txt) 列出素材和组件许可。依赖许可也随单文件提供。

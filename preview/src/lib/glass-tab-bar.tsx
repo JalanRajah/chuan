@@ -93,8 +93,8 @@ const FLASH = 0.25
 const SHADE = (80 * 1.35) / 120
 
 /** The pill reaches this far past its tab at each side, and the row this far in from the bar's ends (px). */
-const PILL_OVER = 4
-const ROW_IN = 8
+const PILL_OVER = 0
+const ROW_IN = 3
 /** The bar's canvas keeps room for this much stretch. */
 const STRETCH = 0.18
 /** The page is pictured this far round the lens's canvas (px): what a pulled bar comes over. */
