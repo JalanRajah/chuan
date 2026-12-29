@@ -42,6 +42,8 @@ internal class BrowserProfiles(private val prefs: SharedPreferences) {
     // in memory. If rollback also fails, block new bindings/writes even across Activity recreation.
     private companion object {
         val blocked = WeakHashMap<SharedPreferences, MutableSet<Network>>()
+        val xHandle = Regex("@[A-Za-z0-9_]{1,15}")
+        val xCount = Regex("""(?:[0-9]{1,12}|[0-9]{1,3}(?:[,. ][0-9]{3}){1,3}|[0-9]{1,4}(?:[.,][0-9]{1,2})?[KkMmBb万萬亿億])\+?""")
     }
 
     fun checkAvailable(site: Network) {
@@ -136,9 +138,13 @@ internal class BrowserProfiles(private val prefs: SharedPreferences) {
 
     data class Badge(val name: String, val handle: String, val photo: String?, val count: Int)
 
-    fun parseBadge(raw: String?, cache: LruCache<String, ImageBitmap> = avatars): Badge? {
+    private fun navigationSnapshot(raw: String?): JSONObject? {
         if (raw == null || raw.length > 24_000) return null
-        val info = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return runCatching { JSONObject(raw) }.getOrNull()
+    }
+
+    fun parseBadge(raw: String?, cache: LruCache<String, ImageBitmap> = avatars): Badge? {
+        val info = navigationSnapshot(raw) ?: return null
         return Badge(
             info.optString("name").cleanLabel(64),
             info.optString("handle").cleanLabel(64),
@@ -147,7 +153,23 @@ internal class BrowserProfiles(private val prefs: SharedPreferences) {
         )
     }
 
-    // Only an explicit long press can refresh the navigation badge. No background logins.
+    /** Read-only worker step. A site can change users without changing its WebView profile. */
+    fun sidebarProfile(id: String, raw: String?, cache: LruCache<String, ImageBitmap>): SidebarProfile? {
+        val info = navigationSnapshot(raw) ?: return null
+        val handle = info.optString("handle").takeIf(xHandle::matches)
+        val avatar = loadAvatar(info.optString("avatar"), cache) ?:
+            if (handle != null && handle.equals(prefs.getString("handle:$id", null), ignoreCase = true)) {
+                loadAvatar(prefs.getString("avatar:$id", null), cache)
+            } else null
+        // Counts belong only to the live page. Never borrow them from a saved login.
+        fun count(key: String) = info.optString(key).takeIf {
+            handle != null && it.length <= 16 && xCount.matches(it)
+        }
+        val profile = SidebarProfile(avatar, count("following"), count("followers"))
+        return profile.takeUnless { it.avatar == null && it.following == null && it.followers == null }
+    }
+
+    // Only explicitly opening account management refreshes the badge. No background logins.
     fun refresh(site: Network, id: String, badge: Badge?) {
         if (blocked[prefs]?.contains(site) == true) return
         if (prefs.getString(site.id, null) != id || badge == null) return

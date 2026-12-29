@@ -120,6 +120,41 @@ class BrowserTest {
         assertTrue(web.commands.isEmpty())
     }
 
+    @Test fun xSidebarOpensOnlyItsOwnAccountsWithoutReleasingThePageInBetween() = runTest {
+        val calls = mutableListOf<Network>()
+        val session = object : WebSession by web, AccountSessions {
+            override fun readAccounts(network: Network, update: (AccountList) -> Unit) {
+                calls += network
+                update(AccountList("x1", listOf(LocalAccount("x1", "First"), LocalAccount("x2", "Next"))))
+            }
+            override fun saveCurrent(network: Network, nickname: String): AccountList = fail("Unexpected save")
+            override fun switchAccount(network: Network, id: String?) {
+                assertEquals(Network.X, network)
+                assertEquals("x2", id)
+            }
+        }
+        val browser = BrowserController(session, null, this, { fail(it) })
+        browser.start()
+        browser.openSidebar()
+        assertNull(assertIs<Panel.Sidebar>(browser.panel).accountNetwork)
+        browser.openAccounts()
+        assertIs<Panel.Sidebar>(browser.panel)
+        browser.dismiss()
+        browser.select(x)
+        web.coverChanges.clear()
+        browser.openSidebar()
+        assertEquals(x, assertIs<Panel.Sidebar>(browser.panel).accountNetwork)
+        assertTrue(calls.isEmpty())
+        browser.openAccounts()
+        browser.openAccounts()
+        assertEquals(listOf(x), calls)
+        assertEquals(listOf(true), web.coverChanges)
+        assertTrue(browser.chooseAccount("x2"))
+        assertNull(browser.panel)
+        assertEquals(listOf(true, false), web.coverChanges)
+        assertTrue(web.commands.isEmpty())
+    }
+
     @Test fun readerKeepsViewingAndHistoryWithoutOpeningToolsOrModifyingData() = runTest {
         val browser = BrowserController(web, null, this, { fail(it) })
         browser.start()

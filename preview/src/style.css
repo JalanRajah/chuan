@@ -575,6 +575,81 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   visibility: hidden;
   transition: transform 210ms cubic-bezier(0.4, 0, 0.7, 0.4), visibility 0s 210ms;
 }
+.sidebar-accounts {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: calc(var(--safeTop) + 20px) 0 calc(var(--safe) + 12px) calc(var(--safeLeft) + 16px);
+}
+.sidebar-avatar {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  margin-left: 8px;
+  object-fit: cover;
+  border-radius: 50%;
+  border: 1px solid #ffffffbf;
+}
+.sidebar-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 16px 0 8px;
+  font-size: 15px;
+  line-height: 22px;
+}
+.sidebar-stat {
+  color: rgb(255 255 255 / 82%);
+  white-space: nowrap;
+}
+.sidebar-stat strong {
+  color: white;
+  font-weight: 700;
+}
+.sidebar-stat[data-paper] {
+  color: #536471;
+}
+.sidebar-stat[data-paper] strong {
+  color: #0f1419;
+}
+.sidebar-manage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 10px 16px;
+  border: 0;
+  color: #e6e8ec;
+  background: transparent;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 24px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.sidebar-manage svg {
+  color: #f4f6fa;
+}
+.sidebar-manage:active {
+  opacity: .8;
+}
+.sidebar-manage:focus-visible {
+  outline: none;
+  text-decoration: underline 2px;
+  text-underline-offset: 4px;
+}
+.sidebar-manage[data-paper] {
+  color: #060a12;
+}
+.sidebar-manage[data-paper] svg {
+  color: #141820;
+}
 /* Mask just the glass, leaving the hit area and any menu content intact.
    Keep the fade in sync with sidebarFade in BrowserDrawer.kt. */
 #sidebar::before {
@@ -582,7 +657,7 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  --tint: rgb(217 236 250 / 3.5%);
+  --tint: rgb(217 236 250 / 7.5%);
   --fade: linear-gradient(
     to right,
     rgb(0 0 0 / 90%) 52%,
@@ -601,7 +676,7 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
 }
 @media (prefers-color-scheme: dark) {
   #sidebar::before {
-    --tint: rgb(17 34 54 / 8%);
+    --tint: rgb(17 34 54 / 10%);
   }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

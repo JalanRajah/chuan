@@ -91,9 +91,9 @@ const platforms = [
 
 type Platform = (typeof platforms)[number]['value']
 const accounts = [
-  { name: 'Adam Marsh', handle: '@adam.marsh', photo: avatar },
-  { name: 'Priya Raman', handle: '@priya', photo: alps },
-  { name: 'Nora Wilder', handle: '@nora.wilder', photo: sea },
+  { name: 'Adam Marsh', handle: '@adam.marsh', photo: avatar, following: '128', followers: '2,416' },
+  { name: 'Priya Raman', handle: '@priya', photo: alps, following: '0', followers: '1.2万' },
+  { name: 'Nora Wilder', handle: '@nora.wilder', photo: sea, following: '20', followers: '737' },
 ]
 const clock = (t: number) => '0:' + Math.floor(t).toString().padStart(2, '0')
 
@@ -420,6 +420,8 @@ function Viewer() {
   const [sidebar, setSidebar] = useState(false)
   const menu = useRef<HTMLButtonElement>(null)
   const close = useRef<HTMLButtonElement>(null)
+  const manage = useRef<HTMLButtonElement>(null)
+  const activeAccount = useRef<HTMLButtonElement>(null)
   const [choice, choose] = useState<Record<string, number>>({})
   const selected = choice[tab] ?? 2
   const wave = useAccountWave(panel !== null)
@@ -427,14 +429,26 @@ function Viewer() {
   const day = tab === 'x' || tab === 'xhs'
   useKeyboard()
   useOverlayInk(tab, home, sidebar)
+  function openSidebar() {
+    // The closed pane is translated left. Check where each item will land on the local post.
+    const pane = document.getElementById('sidebar')!
+    const shift = document.getElementById('viewer')!.getBoundingClientRect().left - pane.getBoundingClientRect().left
+    for (const row of pane.querySelectorAll<HTMLElement>('.sidebar-stat, .sidebar-manage')) {
+      const rect = row.getBoundingClientRect()
+      const x = rect.left + shift + rect.width / 2
+      const behind = document.elementsFromPoint(x, rect.top + rect.height / 2)
+      row.toggleAttribute('data-paper', !behind.some((el) => el.matches('.x-reading img, .x-reading video')))
+    }
+    setSidebar(true)
+  }
   function dismissSidebar() {
     setSidebar(false)
     requestAnimationFrame(() => menu.current?.focus({ preventScroll: true }))
   }
   useLayoutEffect(() => {
-    if (!sidebar) return
-    close.current?.focus({ preventScroll: true })
-  }, [sidebar])
+    if (sidebar) (manage.current ?? close.current)?.focus({ preventScroll: true })
+    if (panel !== null) activeAccount.current?.focus({ preventScroll: true })
+  }, [sidebar, panel])
   useEffect(() => allowReposition(document.querySelector<HTMLElement>('.dock')!), [])
   useEffect(() => {
     const dock = document.querySelector<HTMLElement>('.dock')!
@@ -509,7 +523,7 @@ function Viewer() {
           aria-controls="sidebar"
           aria-expanded={sidebar}
           disabled={panel !== null}
-          onClick={() => setSidebar(true)}
+          onClick={openSidebar}
         >
           <Glyph name="menu" size={26} />
         </button>
@@ -561,6 +575,7 @@ function Viewer() {
               surface="liquid"
               role="dialog"
               aria-label={current.label + ' 账号示例'}
+              aria-modal="true"
               blur={18}
               tint={0.76}
               className="account-sheet rounded-[20px]"
@@ -570,7 +585,9 @@ function Viewer() {
                 <button
                   key={i}
                   type="button"
+                  ref={i === selected ? activeAccount : undefined}
                   data-selected={i === selected}
+                  aria-pressed={i === selected}
                   onClick={(event) => {
                     showPanel(null)
                     if (i === selected) return
@@ -608,7 +625,39 @@ function Viewer() {
             onClick={dismissSidebar}
           />
         )}
-        <aside id="sidebar" />
+        <aside id="sidebar">
+          {tab === 'x' && (
+            <div className="sidebar-accounts">
+              <img
+                className="sidebar-avatar"
+                src={accounts[selected].photo}
+                alt="当前 X 账号头像"
+                draggable="false"
+              />
+              <div className="sidebar-stats">
+                <span className="sidebar-stat"><strong>{accounts[selected].following}</strong> 正在关注</span>
+                <span className="sidebar-stat"><strong>{accounts[selected].followers}</strong> 关注者</span>
+              </div>
+              <button
+                ref={manage}
+                type="button"
+                className="sidebar-manage"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setSidebar(false)
+                  showPanel(document.querySelector<HTMLElement>('.dock')!.offsetTop)
+                }}
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none"
+                  stroke="currentColor" strokeWidth="1.85" strokeLinecap="round">
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M2 21C2 13 16 13 16 21M16 3.5C20 4.5 20 9.5 16 10.5M18 15.5Q22 16.5 22 21" />
+                </svg>
+                账号管理
+              </button>
+            </div>
+          )}
+        </aside>
       </div>
       {!androidPreview && <Bars />}
     </>

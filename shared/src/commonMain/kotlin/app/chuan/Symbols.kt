@@ -120,7 +120,9 @@ internal fun PlatformIcon(network: Network, modifier: Modifier, selectedInk: Col
     }
 }
 
-internal enum class Symbol { BACK, FORWARD, RELOAD, BOOKMARK, SHELF, RESET, INFO, CLOSE, OPEN, ADD, LINK, MENU }
+internal enum class Symbol {
+    BACK, FORWARD, RELOAD, BOOKMARK, SHELF, RESET, INFO, CLOSE, OPEN, ADD, LINK, MENU, PERSON, ACCOUNTS
+}
 
 @Composable
 internal fun Glyph(symbol: Symbol, modifier: Modifier, filled: Boolean = false) {
@@ -131,6 +133,20 @@ internal fun Glyph(symbol: Symbol, modifier: Modifier, filled: Boolean = false) 
             fun line(x: Float, y: Float, endX: Float, endY: Float) =
                 drawLine(ink, Offset(x, y), Offset(endX, endY), pen.width, StrokeCap.Round)
             when (symbol) {
+                Symbol.PERSON, Symbol.ACCOUNTS -> {
+                    val x = if (symbol == Symbol.PERSON) 12f else 9f
+                    drawCircle(ink, 4f, Offset(x, 7f), style = pen)
+                    drawPath(Path().apply {
+                        moveTo(x - 7f, 21f)
+                        cubicTo(x - 7f, 13f, x + 7f, 13f, x + 7f, 21f)
+                        if (symbol == Symbol.ACCOUNTS) {
+                            moveTo(16f, 3.5f)
+                            cubicTo(20f, 4.5f, 20f, 9.5f, 16f, 10.5f)
+                            moveTo(18f, 15.5f)
+                            quadraticTo(22f, 16.5f, 22f, 21f)
+                        }
+                    }, ink, style = pen)
+                }
                 Symbol.MENU -> {
                     val contrast = if (ink.luminance() > .5f) Color.Black.copy(.46f) else Color.White.copy(.84f)
                     for (y in 7..17 step 5) {

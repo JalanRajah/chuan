@@ -212,6 +212,16 @@ internal class BrowserTabs(
         badgeJob = null
     }
 
+    override fun readSidebarProfile(network: Network, update: (SidebarProfile) -> Unit) {
+        if (network != Network.X || network != selected || !covered) return
+        val profiles = views.accounts ?: return
+        val tab = current?.takeIf { it.network == network } ?: return
+        val id = tab.profile ?: return
+        val cache = profiles.avatars
+        cancelAccountRead()
+        readNavigation(tab, sidebar = true, parse = { profiles.sidebarProfile(id, it, cache) }, update = update)
+    }
+
     override fun readAccounts(network: Network, update: (AccountList) -> Unit) {
         val profiles = requireNotNull(views.accounts)
         cancelAccountRead()
@@ -233,23 +243,34 @@ internal class BrowserTabs(
             }
         }
         loadPictures(saved)
-        if (tab.document.waitingForContent) return
+        readNavigation(tab, sidebar = false, parse = { profiles.parseBadge(it, cache) }) { badge ->
+            profiles.refresh(network, saved.active, badge)
+            val refreshed = profiles.list(network)
+            if (refreshed != saved) {
+                update(refreshed)
+                loadPictures(refreshed)
+            }
+        }
+    }
+
+    /** Snapshot only the selected page. Ignore results after navigation, dismissal or a new request. */
+    private fun <T : Any> readNavigation(
+        tab: Tab, sidebar: Boolean, parse: (String?) -> T?, update: (T) -> Unit
+    ) {
+        if (tab.document.waitingForContent || tab.document.error.isNotEmpty() || tab.document.loginVisible) return
         val url = tab.view.url ?: return
-        if (!network.isReadingPage(url) || tab.document.error.isNotEmpty() || tab.document.loginVisible) return
-        // Let the local list open independently of the site's navigation badge.
+        if (!tab.network.isReadingPage(url)) return
+        val request = accountRequest
+        val attempt = tab.document.attempt
+        fun valid() = request == accountRequest && current === tab && covered && !paused && !stopped &&
+            tab.live && attempt == tab.document.attempt && tab.view.url == url
         tab.view.postOnAnimation {
-            if (!valid() || tab.view.url != url) return@postOnAnimation
-            views.readerScripts?.readAccount(tab.view, network) { raw ->
+            if (!valid()) return@postOnAnimation
+            views.readerScripts?.readAccount(tab.view, tab.network, sidebar) { raw ->
                 if (!valid()) return@readAccount
                 badgeJob = activity.lifecycleScope.launch {
-                    val badge = withContext(Dispatchers.Default) { profiles.parseBadge(raw, cache) } ?: return@launch
-                    if (!valid() || tab.view.url != url || !tab.document.reading) return@launch
-                    profiles.refresh(network, saved.active, badge)
-                    val refreshed = profiles.list(network)
-                    if (refreshed != saved) {
-                        update(refreshed)
-                        loadPictures(refreshed)
-                    }
+                    val result = withContext(Dispatchers.Default) { parse(raw) } ?: return@launch
+                    if (valid() && tab.document.reading) update(result)
                 }
             }
         }

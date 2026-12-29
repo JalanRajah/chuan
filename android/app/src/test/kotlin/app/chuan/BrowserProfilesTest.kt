@@ -195,6 +195,45 @@ class BrowserProfilesTest {
         assertEquals("One", profiles.list(ig).saved.single().nickname)
     }
 
+    @Test fun sidebarThumbnailDoesNotRegisterAnAccountOrReuseAnotherUsersPhoto() {
+        val id = profiles.active(x)
+        val bytes = ByteArrayOutputStream()
+        Bitmap.createBitmap(88, 88, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 80, bytes)
+        val picture = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        val current = JSONObject().put("handle", "@nora").put("avatar", picture)
+        val before = prefs.all
+        val avatar = profiles.sidebarProfile(id, current.toString(), profiles.avatars)?.avatar
+        assertNotNull(avatar)
+        assertEquals(before, prefs.all)
+        assertTrue(profiles.list(x).saved.isEmpty())
+        profiles.refresh(x, id, BrowserProfiles.Badge("Nora", "@nora", picture, 1))
+        val saved = prefs.all
+        current.remove("avatar")
+        assertSame(avatar, profiles.sidebarProfile(id, current.toString(), profiles.avatars)?.avatar)
+        assertNull(profiles.sidebarProfile(id, current.put("handle", "@someone_else").toString(), profiles.avatars))
+        assertNull(profiles.sidebarProfile(id, "{}", profiles.avatars))
+        assertNull(profiles.sidebarProfile(id, null, profiles.avatars))
+        assertEquals(saved, prefs.all)
+    }
+
+    @Test fun sidebarCountsAreIndependentOfTheAvatarAndNeverPersisted() {
+        val id = profiles.active(x)
+        val before = prefs.all
+        fun profile(following: Any, followers: Any, handle: String = "@nora"): SidebarProfile? {
+            val raw = JSONObject().put("handle", handle).put("following", following).put("followers", followers)
+            return profiles.sidebarProfile(id, raw.toString(), profiles.avatars)
+        }
+        assertEquals(SidebarProfile(null, "20", "737"), profile("20", "737"))
+        assertEquals(SidebarProfile(null, "0", null), profile(0, JSONObject.NULL))
+        assertEquals(SidebarProfile(null, "1,234", "1.2万"), profile("1,234", "1.2万"))
+        assertEquals(SidebarProfile(null, null, "12.8K"), profile(-1, "12.8K"))
+        assertNull(profile("20", "737", ""))
+        assertNull(profile("20", "737", "@wrong/owner"))
+        assertNull(profile("9".repeat(30), "<b>12</b>"))
+        assertNull(profile("3.14", "2 fans"))
+        assertEquals(before, prefs.all)
+    }
+
     @Test fun onlyTheSelectedWebsiteGetsReboundAndAFailedBindPreservesIt() {
         val activity = Robolectric.buildActivity(BrowserActivity::class.java).get()
         val pane = FrameLayout(activity)

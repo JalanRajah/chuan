@@ -49,15 +49,27 @@ data class AccountList(val active: String, val saved: List<LocalAccount>) {
     val currentSaved get() = saved.any { it.id == active }
 }
 
+/** One live drawer snapshot. Preserve the site's formatting, including abbreviated counts. */
+data class SidebarProfile(
+    val avatar: ImageBitmap? = null,
+    val following: String? = null,
+    val followers: String? = null
+)
+
 /** Local WebView profiles only. A null destination opens a separate sign-in session. */
 interface AccountSessions {
+    /** Opening a drawer must not register a session or load other accounts. */
+    fun readSidebarProfile(network: Network, update: (SidebarProfile) -> Unit) = Unit
     fun readAccounts(network: Network, update: (AccountList) -> Unit)
     fun saveCurrent(network: Network, nickname: String): AccountList
     fun switchAccount(network: Network, id: String?)
 }
 
 sealed interface Panel {
-    data object Sidebar : Panel
+    class Sidebar(val accountNetwork: Network?) : Panel {
+        var profile by mutableStateOf(SidebarProfile())
+            internal set
+    }
     class Accounts(val network: Network) : Panel {
         var choices by mutableStateOf<AccountList?>(null)
             internal set
@@ -149,15 +161,28 @@ class BrowserController(
 
     fun openSidebar() {
         if (panel != null || busy || page.loginVisible) return
-        panel = Panel.Sidebar
+        val site = page.network.takeIf { it == Network.X && supportsAccounts }
+        val drawer = Panel.Sidebar(site)
+        panel = drawer
         web.cover(true)
+        if (site == null) return
+        try {
+            (web as AccountSessions).readSidebarProfile(site) {
+                if (panel === drawer && page.network == site) drawer.profile = it
+            }
+        } catch (_: Exception) {
+            // Missing profile details never block the account manager.
+        }
     }
 
     fun openAccounts() {
-        if (!supportsAccounts || panel != null) return
+        if (!supportsAccounts) return
+        val previous = panel
+        if (previous != null && (previous as? Panel.Sidebar)?.accountNetwork != page.network) return
         val picker = Panel.Accounts(page.network)
         panel = picker
-        web.cover(true)
+        // Hand off the existing cover without restarting playback between surfaces.
+        if (previous == null) web.cover(true)
         try {
             (web as AccountSessions).readAccounts(picker.network) {
                 if (panel === picker && !picker.naming) picker.choices = it

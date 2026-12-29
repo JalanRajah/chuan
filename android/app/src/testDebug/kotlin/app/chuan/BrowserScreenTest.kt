@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
@@ -101,13 +102,19 @@ class BrowserScreenTest {
             LocalAccount("b", "Priya", "@priya", 123)))
         var x = AccountList("x1", emptyList())
         var reads = 0
+        val sidebarReads = mutableListOf<(SidebarProfile) -> Unit>()
+        override fun readSidebarProfile(network: Network, update: (SidebarProfile) -> Unit) {
+            assertEquals(Network.X, network)
+            sidebarReads += update
+        }
         override fun readAccounts(network: Network, update: (AccountList) -> Unit) {
             reads++
             update(if (network == Network.INSTAGRAM) ig else x)
         }
         override fun switchAccount(network: Network, id: String?) {
             switches += id
-            ig = ig.copy(active = id ?: "new")
+            if (network == Network.X) x = x.copy(active = id ?: "new")
+            else ig = ig.copy(active = id ?: "new")
         }
         override fun saveCurrent(network: Network, nickname: String): AccountList {
             x = x.copy(saved = listOf(LocalAccount(x.active, nickname)))
@@ -421,8 +428,102 @@ class BrowserScreenTest {
         pane.assertDoesNotExist()
     }
 
+    @Test fun xSidebarShowsCurrentAvatarAndCountsWithoutLoadingAccountManagement() {
+        val photo = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.MAGENTA)
+        }.asImageBitmap()
+        ui.runOnIdle {
+            site.setBackgroundColor(Color.rgb(28, 42, 54))
+            picker.x = AccountList("x1", listOf(LocalAccount("x1", "Lin", avatar = photo), LocalAccount("x2", "Mo")))
+            rendered = BrowserController(picker, null, ui.activity.lifecycleScope, { fail(it) })
+            browser.start()
+            browser.select(Network.X)
+            host.dispatchApplyWindowInsets(WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, 96, 0, 0)).build())
+        }
+        val open = ui.onNodeWithContentDescription("打开侧边栏")
+        val avatar = ui.onNodeWithContentDescription("当前 X 账号头像")
+        val manage = ui.onNodeWithText("账号管理")
+        open.performClick()
+        val bounds = avatar.assertIsDisplayed().assertWidthIsEqualTo(48.dp).fetchSemanticsNode().boundsInRoot
+        val row = manage.assertIsDisplayed().assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds.top >= 96 && bounds.left < bounds.width && bounds.bottom < row.top)
+        ui.onNodeWithText("Lin").assertDoesNotExist()
+        ui.onNodeWithText("— 正在关注").assertIsDisplayed()
+        ui.onNodeWithText("— 关注者").assertIsDisplayed()
+        ui.runOnIdle {
+            assertTrue(covered)
+            assertEquals(0, picker.reads)
+            picker.sidebarReads.single()(SidebarProfile(photo, "20", "737"))
+        }
+        val following = ui.onNodeWithText("20 正在关注").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val followers = ui.onNodeWithText("737 关注者").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(bounds.left, following.left, 1f)
+        assertEquals(following.top, followers.top, 1f)
+        assertTrue(following.right < followers.left && bounds.bottom < following.top && followers.bottom < row.top)
+        val snapshot = captureWindow()
+        assertEquals(Color.MAGENTA, snapshot.getPixel(bounds.center.x.toInt(), bounds.center.y.toInt()))
+        // An X post can switch from a dark image to white paper under the same glass.
+        ui.runOnIdle { site.setBackgroundColor(Color.WHITE) }
+        val paper = captureWindow()
+        for (count in listOf(following, followers)) {
+            val xs = count.left.toInt() until count.right.toInt()
+            val ys = count.top.toInt() until count.bottom.toInt()
+            assertTrue("Light ink over a dark photo", ys.any { y ->
+                xs.any { x -> Color.red(snapshot.getPixel(x, y)) > 210 }
+            })
+            assertTrue("Dark ink over a white post", ys.any { y ->
+                xs.any { x -> Color.red(paper.getPixel(x, y)) < 45 }
+            })
+        }
+        // The padding between the row edge and the icon should look exactly like the glass beside it.
+        val y = row.center.y.toInt()
+        val outside = Color.red(snapshot.getPixel((row.left / 2).toInt(), y))
+        val inside = Color.red(snapshot.getPixel((row.left + row.height / 6).toInt(), y))
+        assertTrue("Unexpected button background: $outside -> $inside", abs(inside - outside) <= 4)
+        manage.performTouchInput { click() }
+        ui.onNodeWithText("Adam").assertDoesNotExist()
+        ui.onNodeWithText("Lin").assertIsSelected()
+        ui.onNodeWithText("添加账号").assertIsDisplayed()
+        ui.runOnIdle { assertTrue(covered); assertEquals(1, picker.reads) }
+        ui.onNodeWithText("Mo").performClick()
+        ui.runOnIdle { assertFalse(covered); assertEquals("x2", picker.x.active) }
+        open.performClick()
+        ui.runOnIdle {
+            picker.sidebarReads.first()(SidebarProfile(photo, "20", "737"))
+            assertEquals(SidebarProfile(), (browser.panel as Panel.Sidebar).profile)
+            picker.sidebarReads.last()(SidebarProfile(following = "0"))
+        }
+        avatar.assertIsDisplayed()
+        ui.onNodeWithText("0 正在关注").assertIsDisplayed()
+        ui.onNodeWithText("— 关注者").assertIsDisplayed()
+        ui.onNodeWithText("737 关注者").assertDoesNotExist()
+        manage.performClick()
+        ui.onNodeWithText("Mo").assertIsSelected()
+        ui.runOnIdle { assertTrue(browser.back()); assertFalse(covered); assertEquals(0, pageTaps) }
+    }
+
+    @Config(sdk = [35], qualifiers = "zh-rCN-w320dp-h640dp-port-xhdpi")
+    @Test fun xSidebarWrapsLongCountsWithoutCoveringAccountManagement() {
+        ui.runOnIdle {
+            rendered = BrowserController(picker, null, ui.activity.lifecycleScope, { fail(it) })
+            browser.start()
+            browser.select(Network.X)
+        }
+        ui.onNodeWithContentDescription("打开侧边栏").performClick()
+        ui.runOnIdle {
+            picker.sidebarReads.single()(SidebarProfile(following = "12,345,678", followers = "123,456,789"))
+        }
+        val first = ui.onNodeWithText("12,345,678 正在关注").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val second = ui.onNodeWithText("123,456,789 关注者").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val button = ui.onNodeWithText("账号管理").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(first.bottom <= second.top && second.bottom < button.top)
+        assertEquals(first.left, second.left, 1f)
+        assertEquals(first.height, second.height, 1f)
+    }
+
     @OptIn(ExperimentalTestApi::class)
-    @Test fun emptySidebarDismissesWithoutReadingAccountsOrTouchingThePage() {
+    @Test fun sidebarDismissesWithoutOpeningTheAccountListOrTouchingThePage() {
         ui.runOnIdle {
             visits.clear()
             rendered = BrowserController(picker, null, ui.activity.lifecycleScope, { fail(it) })
@@ -438,6 +539,10 @@ class BrowserScreenTest {
         assertTrue(button.right < siteBounds.width / 4 && button.bottom < siteBounds.height / 4)
         open.performTouchInput { click() }
         pane.assertIsDisplayed().assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+        ui.onNodeWithText("账号管理").assertDoesNotExist()
+        ui.onNodeWithContentDescription("当前 X 账号头像").assertDoesNotExist()
+        ui.onNodeWithText("正在关注", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("关注者", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Adam").assertDoesNotExist()
         ui.onNodeWithText("@adam").assertDoesNotExist()
         ui.onNodeWithText("应用").assertDoesNotExist()

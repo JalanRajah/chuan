@@ -155,7 +155,7 @@ private fun BoxScope.BrowserBar(
 ) {
     val density = LocalDensity.current
     var movedBottom by remember { mutableStateOf<Dp?>(null) }
-    if (keyboard || controller.panel == Panel.Sidebar) return
+    if (keyboard || controller.panel is Panel.Sidebar) return
 
     // Only the capsule takes gestures. The rest of the overlay passes touches to the website.
     BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) {
