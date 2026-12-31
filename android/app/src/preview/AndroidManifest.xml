@@ -2,7 +2,7 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
-    <application android:label="Chuan Preview" tools:replace="android:label">
+    <application android:label="autosocial Preview" tools:replace="android:label">
         <activity android:name=".BrowserActivity" tools:node="remove" />
         <activity android:name=".AccountPreviewActivity" android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"

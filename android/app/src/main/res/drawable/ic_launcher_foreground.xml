@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="12540"
+    android:viewportHeight="12540">
+    <!-- Scale the path from artwork/autosocial.svg to keep both tips in the 66dp safe circle. -->
+    <group
+        android:pivotX="6270"
+        android:pivotY="6270"
+        android:scaleX="0.9"
+        android:scaleY="0.9">
+        <path
+            android:fillColor="#000000"
+            android:fillType="evenOdd"
+            android:pathData="M6687,3303
+                C7679,3303 8258,3776 8422,4681
+                C8650,5947 8988,7709 9177,8743
+                C9210,8919 9109,9031 8947,9031
+                H8580
+                C8464,9031 8393,8981 8373,8875
+                L8223,8105
+                C7971,8834 7126,9243 6101,9243
+                C5274,9243 4653,9006 4264,8533
+                L4137,8879
+                C4100,8980 4031,9031 3909,9031
+                H3593
+                C3404,9031 3319,8909 3373,8740
+                C3497,8357 3668,7891 3829,7544
+                C3908,7375 4011,7312 4181,7312
+                H4483
+                C4635,7312 4694,7384 4652,7497
+                L4603,7624
+                C4462,7991 5232,8479 6100,8479
+                C6883,8479 7492,8167 7492,7704
+                C7492,7167 6721,6995 5789,6936
+                C4744,6870 3676,6789 3676,5731
+                C3676,5315 3937,4892 4316,4463
+                C4928,3770 5722,3303 6687,3303Z
+                M6558,3964
+                C5663,3964 4633,4781 4633,5380
+                C4633,5998 5237,6174 6201,6283
+                C7022,6376 7640,6512 8024,6939
+                L7666,5033
+                C7537,4352 7250,3964 6558,3964Z" />
+    </group>
+</vector>
