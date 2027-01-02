@@ -30,10 +30,10 @@ export const x = {
   label: 'X',
   loginUrl: 'https://x.com/i/flow/login',
   actions: [
-    { id: 'trends', label: '趋势' },
-    { id: 'lists', label: '列表' },
-    { id: 'communities', label: '社群' },
-    { id: 'spaces', label: '空间' },
+    { id: 'for-you', label: '为你推荐' },
+    { id: 'x-following', label: '正在关注' },
+    { id: 'history', label: '历史' },
+    { id: 'profile', label: '个人资料' },
   ],
   search: {
     origin: 'https://x.com',
@@ -77,8 +77,12 @@ export const dy = {
 
 export type ActionSite = typeof ig | typeof x | typeof xhs | typeof dy
 export type PlatformAction = ActionSite['actions'][number]
-// Douyin recommendations are the original player, never a second video page.
-export type SectionAction = Exclude<PlatformAction, { id: 'recommend' }>
+// Home actions reveal the mounted timeline or player, preserving its position.
+export type SectionAction = Exclude<PlatformAction, { id: 'recommend' | 'for-you' }>
+
+export function sectionFor(action?: PlatformAction): SectionAction | undefined {
+  return action?.id === 'recommend' || action?.id === 'for-you' ? undefined : action
+}
 
 // Android handles a fixed local action instead of loading a remote document into the
 // offline WebView. Only a platform ID crosses that boundary, never an account or a URL.

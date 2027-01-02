@@ -3,10 +3,10 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import StatusIcon from '@hugeicons/core-free-icons/StatusIcon'
 import Film01Icon from '@hugeicons/core-free-icons/Film01Icon'
 import CompassIcon from '@hugeicons/core-free-icons/CompassIcon'
-import TrendingUpIcon from '@hugeicons/core-free-icons/TrendingUpIcon'
-import ListViewIcon from '@hugeicons/core-free-icons/ListViewIcon'
-import UserGroupIcon from '@hugeicons/core-free-icons/UserGroupIcon'
-import AudioWaveformIcon from '@hugeicons/core-free-icons/AudioWaveformIcon'
+import SparklesIcon from '@hugeicons/core-free-icons/SparklesIcon'
+import UserCheck01Icon from '@hugeicons/core-free-icons/UserCheck01Icon'
+import HistoryIcon from '@hugeicons/core-free-icons/HistoryIcon'
+import UserIcon from '@hugeicons/core-free-icons/UserIcon'
 import Note02Icon from '@hugeicons/core-free-icons/Note02Icon'
 import Location01Icon from '@hugeicons/core-free-icons/Location01Icon'
 import HashtagIcon from '@hugeicons/core-free-icons/HashtagIcon'
@@ -22,7 +22,7 @@ import type { ActionSite, PlatformAction } from './platform'
 // Each platform supplies its own ordered actions. Only their drawings are shared.
 const marks = {
   stories: StatusIcon, reels: Film01Icon, explore: CompassIcon,
-  trends: TrendingUpIcon, lists: ListViewIcon, communities: UserGroupIcon, spaces: AudioWaveformIcon,
+  'for-you': SparklesIcon, 'x-following': UserCheck01Icon, history: HistoryIcon, profile: UserIcon,
   notes: Note02Icon, nearby: Location01Icon, topics: HashtagIcon,
   recommend: PlaySquareIcon, following: UserMultipleIcon, liked: FavouriteIcon, favorites: Bookmark02Icon,
 }

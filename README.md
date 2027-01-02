@@ -1,8 +1,14 @@
 # <img src="artwork/autosocial.svg" width="48" height="48" align="center" alt=""> autosocial
 
-Android 上的 Instagram、X、小红书和抖音专用浏览器。默认打开 [Instagram Reels](https://www.instagram.com/reels/)，底栏默认依次为 Instagram、[X 主页](https://x.com/home)、[小红书发现页](https://www.xiaohongshu.com/explore)和[抖音推荐页](https://www.douyin.com/?recommend=1)。点按或水平拖动底栏切换网站。切回已打开的标签会复用原页面，再点当前图标则重新打开该平台的默认入口。
+Android 上的 Instagram、X、小红书和抖音专用浏览器。默认打开 [Instagram Reels](https://www.instagram.com/reels/)，底栏默认依次为 Instagram、[X 主页](https://x.com/home)、[小红书发现页](https://www.xiaohongshu.com/explore)和[抖音推荐页](https://www.douyin.com/?recommend=1)。点按或水平拖动底栏切换网站。切回已打开的标签会复用原页面，再点当前图标可打开该平台的功能菜单。
 
 项目使用 Kotlin Multiplatform 和 Compose Multiplatform，目前只配置 Android 目标。浏览器的原生界面和业务逻辑使用 Kotlin。每个平台各自由独立的系统 Android WebView 加载，登录验证和视频播放由平台网页处理。
+
+## 体验最新的 X 网页预览
+
+在 `preview/` 目录运行 `npm ci` 和 `npm run dev`，在开发服务器网址末尾加上 `#x`。再次点按底栏 X 可切换推荐、关注、历史和个人资料。帖子下方可试用回复、转发、喜欢、浏览量、书签和分享，关注入口在右上角的「⋯」中。
+
+这些交互使用[网页预览](preview/)的本地示例数据。Android 的离线预览包仍使用仓库中随附的 `preview/Chuan-Brand.html`，联网版仍以阅览模式加载 X。
 
 ## 在 Android 模拟器预览
 

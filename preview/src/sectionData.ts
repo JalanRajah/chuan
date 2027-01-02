@@ -6,58 +6,16 @@ export type Photo = 'sea' | 'surf' | 'alps' | 'tokyo' | 'kyoto' | 'earth' | 'moo
 type Entry = readonly [Photo, string, string]
 type Page =
   | { layout: 'stories' | 'explore' | 'video' }
-  | { layout: 'rows' | 'ranking' | 'tiles'; lead: Entry; entries: readonly Entry[] }
+  | { layout: 'x'; view: 'following' | 'history' | 'profile' }
+  | { layout: 'rows' | 'tiles'; lead: Entry; entries: readonly Entry[] }
 
 export const sections = {
   stories: { layout: 'stories' },
   reels: { layout: 'video' },
   explore: { layout: 'explore' },
-  trends: {
-    layout: 'ranking',
-    lead: ['earth', '从太空看地球', '科学与探索 · 热门话题'],
-    entries: [
-      ['moon', '#月球摄影', '科学 · 2.8 万条帖子'],
-      ['tokyo', '东京的蓝调时刻', '摄影 · 1.9 万条帖子'],
-      ['surf', '冲浪季', '体育 · 1.5 万条帖子'],
-      ['astronaut', '阿波罗计划', '科学 · 9,642 条帖子'],
-      ['kyoto', '京都慢行', '旅行 · 7,818 条帖子'],
-      ['alps', '阿尔卑斯山徒步', '户外 · 6,270 条帖子'],
-    ],
-  },
-  lists: {
-    layout: 'rows',
-    lead: ['astronaut', '太空漫游手记', '在轨日记 · 26 位成员'],
-    entries: [
-      ['alps', '山野观察手记', '行走日记 · 32 位成员'],
-      ['surf', '海边的清晨', '慢慢看海 · 18 位成员'],
-      ['tokyo', '街角摄影师', '散步相机 · 56 位成员'],
-      ['moon', '月面档案', '光影档案 · 12 位成员'],
-      ['forest', '植物观察员', '五月花园 · 24 位成员'],
-    ],
-  },
-  communities: {
-    layout: 'rows',
-    lead: ['tokyo', '街头摄影社', '1.8 万位成员 · 城市与摄影'],
-    entries: [
-      ['surf', '去海边冲浪', '8,420 位成员'],
-      ['earth', '观星指南', '6,198 位成员'],
-      ['alps', '山野徒步小组', '5,706 位成员'],
-      ['kyoto', '京都散步地图', '3,924 位成员'],
-      ['astronaut', '太空探索爱好者', '2,820 位成员'],
-      ['forest', '城市植物图鉴', '1,249 位成员'],
-    ],
-  },
-  spaces: {
-    layout: 'rows',
-    lead: ['moon', '夜聊 · 第一次拍月亮', '光影档案主持 · 327 人在听'],
-    entries: [
-      ['kyoto', '散步去哪里？', '行走日记主持 · 183 人在听'],
-      ['surf', '冲浪新手的第一块板', '慢慢看海主持 · 95 人在听'],
-      ['tokyo', '城市夜景拍摄分享', '散步相机主持 · 76 人在听'],
-      ['alps', '山里的清晨', '山野来信主持 · 51 人在听'],
-      ['astronaut', '载人航天往事', '在轨日记主持 · 43 人在听'],
-    ],
-  },
+  'x-following': { layout: 'x', view: 'following' },
+  history: { layout: 'x', view: 'history' },
+  profile: { layout: 'x', view: 'profile' },
   notes: {
     layout: 'tiles',
     lead: ['kyoto', '一个人的京都散步路线', '行走日记 · 旅行笔记'],

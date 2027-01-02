@@ -16,9 +16,9 @@ import instagramIcon from './media/instagram.svg'
 import xIcon from './media/x.svg'
 import './style.css'
 
-import { ig, x, xhs as red, dy, type PlatformAction, type SectionAction } from './platform'
+import { ig, x, xhs as red, dy, sectionFor, type PlatformAction, type SectionAction } from './platform'
 import { Search } from './Search'
-import { manyAccounts, readAccounts, saveAccounts, selectAccount, type Platform } from './previewAccounts'
+import { activeProfile, manyAccounts, readAccounts, saveAccounts, selectAccount, type Platform } from './previewAccounts'
 import { xhs, note, Glyph } from './visual'
 import ocean from './media/ocean.png'
 import sea from './media/sea.jpg'
@@ -450,7 +450,7 @@ function Viewer() {
   const [pages, setPages] = useState<Partial<Record<Platform, SectionAction>>>({})
   const page = pages[tab]
   function changePage(next?: PlatformAction) {
-    const section = next?.id === 'recommend' ? undefined : next
+    const section = sectionFor(next)
     setPages(previous => previous[tab] === section ? previous : { ...previous, [tab]: section })
   }
   const actions = usePlatformActions(current, changePage, book[tab], chooseAccount)
@@ -469,7 +469,15 @@ function Viewer() {
     return (
       <GlassTabBarPanel value={platform}>
         <div className="home-content" hidden={!!target}>{home}</div>
-        {target && <ActionContent key={target.id} action={target} active={tab === platform && visible} back={showFeed} />}
+        {target && (
+          <ActionContent
+            key={target.id}
+            action={target}
+            active={tab === platform && visible}
+            profile={activeProfile(book[platform])}
+            back={showFeed}
+          />
+        )}
       </GlassTabBarPanel>
     )
   }
@@ -559,7 +567,7 @@ function Viewer() {
           style={{ width: pinned.length * SLOT + 6 }}
         >
           {content('ig', <Ocean />)}
-          {content('x', <XFeed />)}
+          {content('x', <XFeed active={tab === 'x' && visible && !pages.x} profile={activeProfile(book.x)} />)}
           {content('xhs', <Notes />)}
           {content('dy', <Reels visible={tab === 'dy' && !page && visible} />)}
         </GlassTabBar>
