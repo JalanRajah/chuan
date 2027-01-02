@@ -2,6 +2,7 @@ package app.chuan
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
@@ -22,6 +23,17 @@ import org.robolectric.shadows.ShadowToast
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PreviewActivityTest {
+    @Test fun statusIconsFollowTheBackgroundAtBothEndsAndIgnoreTheCenter() {
+        val light = intArrayOf(Color.WHITE, Color.BLACK, Color.BLACK, Color.WHITE)
+        val dark = intArrayOf(Color.BLACK, Color.WHITE, Color.WHITE, Color.BLACK)
+        assertTrue(darkStatusIcons(light + light, 4, previous = false))
+        assertFalse(darkStatusIcons(dark + dark, 4, previous = true))
+        // On mid-gray frames, keep the last choice instead of flashing back and forth.
+        val gray = IntArray(8) { Color.rgb(118, 118, 118) }
+        assertTrue(darkStatusIcons(gray, 4, previous = true))
+        assertFalse(darkStatusIcons(gray, 4, previous = false))
+    }
+
     @Test fun onlyX86EmulatorsRequestCssGlass() {
         val page = "https://appassets.androidplatform.net/assets/Chuan-Brand.html"
         assertEquals("$page?glass=css", previewPageUrl("ranchu", "x86_64"))
@@ -65,6 +77,7 @@ class PreviewActivityTest {
         val controller = Robolectric.buildActivity(PreviewActivity::class.java).setup()
         try {
             val page = controller.get().assets.open("Chuan-Brand.html").bufferedReader().use { it.readText() }
+            assertFalse(page.contains("html[data-android-preview].daylight #viewer:after"))
             assertFalse(page.contains("dock-settings"))
             assertTrue(page.contains("settings-open"))
             assertTrue(page.contains("打开设置"))

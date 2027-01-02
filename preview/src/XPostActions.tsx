@@ -77,7 +77,7 @@ const paths = {
   share: 'M12 15V2.8m-4.8 4.8L12 2.8l4.8 4.8M3 13.3v4.9c0 1.6 1 2.6 2.7 2.6h12.6c1.7 0 2.7-1 2.7-2.6v-4.9',
 }
 
-function Mark({ kind, fill = false }: { kind: keyof typeof paths; fill?: boolean }) {
+export function Mark({ kind, fill = false }: { kind: keyof typeof paths; fill?: boolean }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill={fill ? 'currentColor' : 'none'}
     stroke="currentColor" strokeWidth={kind === 'views' ? 2.1 : 1.85}
     strokeLinecap={kind === 'views' ? 'square' : 'round'} strokeLinejoin="round">

@@ -130,6 +130,32 @@ internal class BrowserTabs(
 
     override fun show(network: Network, post: PostLink?) = showTab(network, post, null)
 
+    /** A committed first-party reading document, never a sign-in or an inactive profile. */
+    internal fun selectedReader(site: Network): WebView? {
+        val tab = current ?: return null
+        if (destroyed || paused || stopped || tab.network != site || !tab.live ||
+            !tab.document.inspectContent || tab.document.waitingForContent || tab.document.error.isNotEmpty()) return null
+        val url = tab.view.url?.substringBefore('#') ?: return null
+        if (tab.document.address != url || !site.isReadingPage(url)) return null
+        return tab.view
+    }
+
+    // Keep the source document running for pagination while its UI is drawn by the local reader.
+    internal fun showInReader(enabled: Boolean) {
+        current?.setInReader(enabled)
+    }
+
+    internal fun showSignIn(site: Network) {
+        val destination = when (site) {
+            Network.INSTAGRAM -> "https://www.instagram.com/accounts/login/"
+            Network.X -> "https://x.com/i/flow/login"
+            Network.XIAOHONGSHU -> "https://www.xiaohongshu.com/website-login/login"
+            Network.DOUYIN -> "https://www.douyin.com/user/self"
+        }
+        require(site.readerSite(destination) != null)
+        showTab(site, null, destination)
+    }
+
     private fun showTab(network: Network, post: PostLink?, destination: String?) {
         require(post == null || post.network == network)
         if (destroyed) return
@@ -323,7 +349,11 @@ internal class BrowserTabs(
         pages[network]?.dispose()
     }
 
-    override fun switchAccount(network: Network, id: String?) {
+    override fun switchAccount(network: Network, id: String?) = switchProfile(network, id, signIn = false)
+
+    internal fun addAccount(network: Network) = switchProfile(network, null, signIn = true)
+
+    private fun switchProfile(network: Network, id: String?, signIn: Boolean) {
         require(!destroyed && network == selected && covered && !paused && !stopped)
         val profiles = requireNotNull(views.accounts)
         val target = profiles.target(network, id)
@@ -349,7 +379,7 @@ internal class BrowserTabs(
         pages.put(network, replacement)?.let { old ->
             if (old.profile == outgoing && old.canRetain()) previous = old else old.dispose()
         }
-        show(network)
+        if (signIn) showSignIn(network) else show(network)
     }
 
     private fun releasePrevious() {
@@ -541,6 +571,7 @@ internal class BrowserTabs(
         private var removeObserver: (() -> Unit)? = null
         private var pauseInPage = true
         private var resumed: Boolean? = null
+        private var inReader = false
         private var hadEditor = false
         private val active get() = live && current === this && document.error.isEmpty() && !paused && !stopped && !covered
         val isProtected get() = hadEditor || (document.error.isEmpty() && !document.inspectContent)
@@ -709,6 +740,20 @@ internal class BrowserTabs(
             }
         }
 
+        fun setInReader(value: Boolean) {
+            if (!live || inReader == value) return
+            inReader = value
+            if (!active) return
+            try {
+                if (views.canMute) views.mute(view, inReader)
+                view.importantForAccessibility = if (inReader) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                if (started) syncMedia()
+            } catch (failure: RuntimeException) {
+                broken(failure)
+            }
+        }
+
         private fun applyPermissions(entering: Boolean) {
             val shown = current === this && document.error.isEmpty()
             val allow = active
@@ -717,10 +762,11 @@ internal class BrowserTabs(
                 if (allow) {
                     updatePlayerInsets()
                     view.visibility = View.VISIBLE
-                    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    view.importantForAccessibility = if (inReader) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                        else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                     view.onResume()
                     if (started) syncMedia(entering)
-                    if (views.canMute) views.mute(view, false)
+                    if (views.canMute) views.mute(view, inReader)
                 } else {
                     if (views.canMute) views.mute(view, true)
                     activity.leaveFullscreen(this)
@@ -739,7 +785,7 @@ internal class BrowserTabs(
         private fun syncMedia(entering: Boolean = false) {
             if (!live || !pauseInPage) return
             val play = entering && active && network == Network.DOUYIN && views.canMute
-            scripts?.media(view, network, active, play)
+            scripts?.media(view, network, active && !inReader, play && !inReader)
         }
 
         fun publish() {

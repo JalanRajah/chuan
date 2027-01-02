@@ -1,6 +1,6 @@
 # <img src="artwork/autosocial.svg" width="48" height="48" align="center" alt=""> autosocial
 
-Android 上的 Instagram、X、小红书和抖音专用浏览器。默认打开 [Instagram Reels](https://www.instagram.com/reels/)，底栏默认依次为 Instagram、[X 主页](https://x.com/home)、[小红书发现页](https://www.xiaohongshu.com/explore)和[抖音推荐页](https://www.douyin.com/?recommend=1)。点按或水平拖动底栏切换网站。切回已打开的标签会复用原页面，再点当前图标可打开该平台的功能菜单。
+Android 上的 Instagram、X、小红书和抖音专用浏览器。底栏默认依次为 [Instagram Reels](https://www.instagram.com/reels/)、[X 主页](https://x.com/home)、[小红书发现页](https://www.xiaohongshu.com/explore)和[抖音推荐页](https://www.douyin.com/?recommend=1)。点按或水平拖动底栏切换网站。切回已打开的标签会复用原页面，再点当前图标可打开该平台的功能菜单。
 
 项目使用 Kotlin Multiplatform 和 Compose Multiplatform，目前只配置 Android 目标。浏览器的原生界面和业务逻辑使用 Kotlin。每个平台各自由独立的系统 Android WebView 加载，登录验证和视频播放由平台网页处理。
 
@@ -8,14 +8,18 @@ Android 上的 Instagram、X、小红书和抖音专用浏览器。默认打开 
 
 在 `preview/` 目录运行 `npm ci` 和 `npm run dev`，在开发服务器网址末尾加上 `#x`。再次点按底栏 X 可切换推荐、关注、历史和个人资料。帖子下方可试用回复、转发、喜欢、浏览量、书签和分享，关注入口在右上角的「⋯」中。
 
-这些交互使用[网页预览](preview/)的本地示例数据。Android 的离线预览包仍使用仓库中随附的 `preview/Chuan-Brand.html`，联网版仍以阅览模式加载 X。
+独立网页和 Android 离线预览包使用[本地示例数据](preview/)。Android Studio 的默认调试配置使用同一套界面读取真实 X 帖子。状态栏图标随背景明暗切换。
 
 ## 在 Android 模拟器预览
 
 1. 在本地仓库根目录运行 `git switch main` 和 `git pull --ff-only origin main`，保留仓库中的 `android/`、`shared/` 和 `preview/` 三个目录。
 2. 用 Android Studio 打开 **`android/`**，等待 Gradle 同步。在 Device Manager 中启动一台模拟器，推荐 Android 15（API 35）。
-3. 打开 **View → Tool Windows → Build Variants**，将 `app` 的 Active Build Variant 设为 **`preview`**，选择模拟器并点击 **Run ▶**。首次构建的环境要求见下文。
-4. 想看真实网页时，将 `app` 切换到 **`debug`**，再点击 **Run ▶**。两版使用不同的应用 ID，可以同时安装。
+3. 在 **View → Tool Windows → Build Variants** 里选 `app` 的 **`debug`**，选择模拟器并点击 **Run ▶**。模拟器中的应用叫 **autosocial**。同包名更新会继续使用原来的本机登录会话。
+4. 未设置起始页时，调试应用打开 X。点已选中的 X 图标，选择「切换账号 → 添加账号」，在应用内的 x.com 页面完成登录。登录中途点左上角返回，可以回到原有账号。站点未提供昵称时，列表显示「X 会话 1」等本机标签。
+
+真实 X 时间线复用网页设计的帖子、互动图标、玻璃底栏和账号选择器。滚动会读取后续帖子并按原帖编号去重。点正文、图片、视频封面或回复图标，进入站内原帖。搜索限当前已加载内容，历史限本次账号会话，个人资料只显示已识别的资料和已加载的本人帖子。互动数字只读。Instagram、小红书和抖音共用新版界面和账号入口，内容由各自官网页面展示。
+
+### 仅检查离线示例
 
 在 **autosocial Preview** 中点左上角的齿轮，设置面板就会从当前内容底部滑入。点第一行「设置起始页」，选择下次启动时要显示的平台。点第二行「平台管理」，在顶部搜索平台名，点结果将对应图标转到正面。长按图标拖到上方玻璃底栏，松手即可添加。长按底栏里的图标可调整顺序，拖出后松手或点右上角的减号即可移除。转盘下方列出四个平台，点右侧头像切换示例账号。按返回键可先收起账号列表，再逐层回到设置和阅读内容。
 
@@ -27,9 +31,9 @@ adb shell am start -n app.chuan.browser.preview/app.chuan.AccountPreviewActivity
 
 **autosocial Preview** 直接打开[四平台离线预览](preview/)。默认显示 Instagram，点底栏的 X 图标可看图文。四个平台都让内容铺满屏幕。点右上角的放大镜，液态玻璃搜索框向左展开。切换平台会清空搜索词。预览应用不申请联网权限，提交时只显示本地提示，无需登录或安装 Node.js。
 
-在离线预览中，点按图标或沿底栏左右滑动都能切换平台。滑动时高亮跟随手指，松手才切换。滑回原平台松手会继续阅读。单独点按当前蓝色图标，会调暗画面并在屏幕中央从上到下展开该平台的[玻璃功能按钮](https://liquidglass.onemorethink.dev/docs/button-group)。例如，选中 X 后再点 X，点「社群」就会进入本地社群示例页。点顶部返回箭头或按系统返回键可回到原来的阅读位置。每个平台的最后一个按钮都是「切换账号」。点菜单外或再点当前图标可直接收起菜单。底栏固定在屏幕底部中央，竖滑和原地长按均不会切换平台。
+在离线预览中，点按图标或沿底栏左右滑动都能切换平台。滑动时高亮跟随手指，松手才切换。滑回原平台松手会继续阅读。单独点按当前蓝色图标，会调暗画面并在屏幕中央从上到下展开该平台的[玻璃功能按钮](https://liquidglass.onemorethink.dev/docs/button-group)。例如，选中 X 后再点 X，点「正在关注」就会进入本地关注时间线。点顶部返回箭头或按系统返回键可回到原来的阅读位置。每个平台的最后一个按钮都是「切换账号」。点菜单外或再点当前图标可直接收起菜单。底栏固定在屏幕底部中央，竖滑和原地长按均不会切换平台。
 
-同一条 `main` 分支包含上述构建变体。阅读页的站内搜索框目前只在 `preview` 中，Gradle 会从 `preview/` 打包单文件 `Chuan-Brand.html`。也可以[下载该文件](https://github.com/JalanRajah/chuan/raw/refs/heads/main/preview/Chuan-Brand.html)在浏览器里打开。使用独立浏览器时，主动提交搜索会在新标签页打开当前平台的搜索网址。
+Gradle 会从 `preview/` 打包单文件 `Chuan-Brand.html`。也可以[下载该文件](https://github.com/JalanRajah/chuan/raw/refs/heads/main/preview/Chuan-Brand.html)在浏览器里打开。使用独立浏览器时，主动提交搜索会在新标签页打开当前平台的搜索网址。
 
 **autosocial** 以阅览模式打开真实网站。可滚动看帖、打开图文和播放视频，玻璃底栏固定在屏幕底部中央，距系统安全区底边 20dp。点按或横向滑动可切换平台。再点已选中的平台图标，可以打开该平台的起始内容或切换本机账号。长按当前平台图标再松手会保留阅读位置。本机收藏、系统分享导入和媒体上传暂时停用。
 
@@ -37,27 +41,27 @@ adb shell am start -n app.chuan.browser.preview/app.chuan.AccountPreviewActivity
 
 准备 Android Studio、JDK 17、Android SDK Platform 35、Build Tools 35.0.0 和 Platform Tools。设置 `JAVA_HOME`、`ANDROID_HOME`，也可以在 `android/local.properties` 设置 `sdk.dir`。Android Studio 打开仓库的 `android/` 目录，等待 Gradle 同步，选择 `app` 运行。共享模块在相邻的 `shared/` 目录，请保留整个仓库。首次构建需要连接 Google Maven 和 Maven Central。
 
-也可在启动模拟器后，通过命令行安装和打开离线预览。Windows PowerShell 在项目根目录执行以下命令。
+也可在只连接一台模拟器时通过命令行安装并打开调试应用。Windows PowerShell 在项目根目录执行以下命令。
 
 ```powershell
 Set-Location android
-.\gradlew.bat :app:installPreview
-adb shell am start -n app.chuan.browser.preview/app.chuan.PreviewActivity
+.\gradlew.bat :app:installDebug
+adb shell am start -n app.chuan.browser.debug/app.chuan.LiveActivity
 ```
 
 macOS 或 Linux 可使用 Gradle Wrapper。
 
 ```sh
 cd android
-./gradlew :app:installPreview
-adb shell am start -n app.chuan.browser.preview/app.chuan.PreviewActivity
+./gradlew :app:installDebug
+adb shell am start -n app.chuan.browser.debug/app.chuan.LiveActivity
 ```
 
 | 构建变体 | 应用 ID | 用途 |
 | --- | --- | --- |
 | preview | `app.chuan.browser.preview` | 离线样例，无需账号 |
 | browser | `app.chuan.browser` | 本机测试，关闭应用调试，使用开发机调试签名 |
-| debug | `app.chuan.browser.debug` | Android Studio 开发和自动化测试 |
+| debug | `app.chuan.browser.debug` | Android Studio 默认调试入口，新版 UI 和真实账号 |
 | local | `app.chuan.browser.local` | 可与浏览器并存的独立测试包，允许通过 adb 和 Perfetto 分析性能 |
 | release | `app.chuan.browser.release` | 未签名发行构建，发布前需自行签名 |
 
@@ -71,7 +75,7 @@ Android 9 或更高版本可安装。浏览器版的登录会话隔离需要系�
 
 - 「切换账号」按键上移后固定在上方，白色列表只显示该平台的账号。账号较多时可以在列表内上下滑动，点按键或空白处可回到功能菜单。
 - 在功能菜单中选择账号后回到该平台。原生浏览器的 Instagram、X、小红书分别提供 Reels、首页、发现入口。抖音依次提供「推荐」「关注」「喜欢」「收藏」，底部保留「切换账号」。
-- 在平台管理中切换后，设置页保持打开。若更改的是其他平台，只更新它的本机选择，下次访问该站时再打开对应会话。
+- `debug` 支持从「平台管理」进入目标账号，添加时为新账号打开独立的官网登录页。原生浏览器在平台管理中切换后保留设置页，若更改的是其他平台，下次访问该站时再打开对应会话。
 - 原生浏览器只切换本机已有的 WebView 账号。登录状态由官网确认，账号列表不会创建登录会话。网页和预览 APK 使用示例资料，选择按平台保存在本机，停用本地存储时只在本次预览中生效。
 
 ## 浏览图文与视频
@@ -105,6 +109,7 @@ Android 9 或更高版本可安装。浏览器版的登录会话隔离需要系�
 | --- | --- |
 | [shared/src/commonMain](shared/src/commonMain/kotlin/app/chuan/) | 平台顺序、会话控制接口、帖子链接校验、收藏数据模型、Compose 界面和交互 |
 | [android/app/src/main](android/app/src/main/kotlin/app/chuan/) | 系统 WebView、独立配置文件、[阅览路径](android/app/src/main/kotlin/app/chuan/Reader.kt)、[页面显示规则](android/app/src/main/assets/reader.js)、全屏与返回 |
+| [android/app/src/debug](android/app/src/debug/) | 真实账号调试入口、受限的本地界面消息、X 首页显示字段和分页 |
 | [android/app/src/preview](android/app/src/preview/) | 离线网页样例和原生账号切换预览 |
 | [shared/src/commonTest](shared/src/commonTest/kotlin/app/chuan/) | 共享行为和链接校验测试 |
 | [android/app/src/test](android/app/src/test/kotlin/app/chuan/) | WebView 导航、页面状态、标签静音、媒体选择、Room 读写及升级兼容性 |
@@ -118,8 +123,9 @@ Android 9 或更高版本可安装。浏览器版的登录会话隔离需要系�
 
 ## 隐私和升级
 
-- 打开设置首页不读取账号资料。进入「平台管理」或打开「切换账号」后，[账号脚本](android/app/src/main/assets/account.js)只从当前可见的受支持官网页面读取本人导航中的昵称、账号标识和头像。不会读取消息角标、私信内容、登录表单或导出会话凭据。
-- 网页通过 HTTPS 直接加载。仅对已配置的官网顶层页面加载随包附带的阅览脚本，用于隐藏网页控件和限制导航。小红书标签只接受同站顶层网页的登录遮罩显示和关闭信号，使状态栏和底栏与弹窗背景同步。脚本不采集帖子正文、输入内容或 Cookie，不向网页暴露原生方法。
+- 调试应用在 X 时间线首次可用、打开面板和完成登录等时机从当前站点的导航区更新账号显示信息。[账号脚本](android/app/src/main/assets/account.js)只使用昵称、账号标识和可用的头像。登录和验证由站点自己的 WebView 处理。
+- `debug` 只在当前 X 官网首页读取帖子显示字段，供本机界面排版、分页和搜索。列表和浏览历史保存在内存，切换 X 账号或退出当前阅读界面时清除。公开图片限 `pbs.twimg.com` 的指定路径。只有随包加载的本地界面可以发送界面操作，网站不能调用该接口。登录表单、Cookie 和会话令牌不会传给本地界面。
+- 网页通过 HTTPS 直接加载。仅对已配置的官网顶层页面加载随包附带的阅览脚本，用于隐藏网页控件和限制导航。小红书标签只接受同站顶层网页的登录遮罩显示和关闭信号。
 - 页面限制用于减少误操作，平台仍可记录浏览或播放行为。平台要求登录时仍需通过官方验证。应用不会自动登录、发布内容或代为确认弹窗。
 - 旧版本的本机收藏和独立登录配置会保留。阅览模式不打开收藏数据库，不接收 Android 分享链接，不启动系统文件选择器或外部应用。
 - 浏览器版延续 `library.db` 的 v1 数据结构、应用 ID 和站点配置键。使用同一签名更新同一包名可以保留已有应用数据。遇到签名冲突请勿直接卸载，卸载会清除本机资料。数据库位于应用私有目录，未额外加密，请勿在备注中保存敏感凭证。

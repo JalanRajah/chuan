@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { createPortal } from 'react-dom'
 import { HugeiconsIcon } from '@hugeicons/react'
 import UserSwitchIcon from '@hugeicons/core-free-icons/UserSwitchIcon'
-import { Check } from 'lucide-react'
+import { Check, Plus } from 'lucide-react'
 import { AccountAvatar, AccountPickerTrigger } from './AccountPicker'
 import { GlassButtonGroupItem } from './lib/glass-button-group'
 import { GlassPopupAnchor, GlassPopupSurface, useGlassPopup } from './lib/glass-popup'
@@ -226,11 +226,17 @@ export function AccountSelect(props: Props) {
                     <AccountAvatar site={site} profile={profile} />
                     {current && <span className="pik-tick"><Check size={12} strokeWidth={3} aria-label="当前账号" /></span>}
                   </span>
-                  <span>{profile.name}<small>{profile.handle}</small></span>
+                  <span>{profile.name}<small>{profile.label ?? profile.handle}</small></span>
                 </button>
               )
             })}
-            {!accounts.saved.length && <div role="option" aria-disabled="true" aria-selected="false" className="account-detail">暂无登录账号</div>}
+            {accounts.addLabel && <button type="button" role="option" aria-selected="false"
+              className="account-detail live-add" tabIndex={accounts.active ? -1 : 0}
+              onClick={() => close('+add')}>
+              <span className="pik-portrait"><Plus size={20} aria-hidden="true" /></span>
+              <span>{accounts.addLabel}</span>
+            </button>}
+            {!accounts.addLabel && !accounts.saved.length && <div role="option" aria-disabled="true" aria-selected="false" className="account-detail">暂无登录账号</div>}
           </div>
           {action && <span ref={thumb} aria-hidden="true" className="account-scroll-thumb" hidden />}
         </div>}

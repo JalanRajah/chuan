@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { AccountAvatar } from './AccountPicker'
 import type { Profile } from './previewAccounts'
 import { createReadingHistory, type PostId, type XView } from './xTimeline'
@@ -87,8 +87,9 @@ function timelineCard(id: PostId): Card {
   return { ...posts[id], id, name, handle, face }
 }
 
-function Entry({ card, ui, viewed }: { card: Card; ui: PostControls; viewed?: number }) {
-  const age = viewed === undefined ? card.age : new Date(viewed).toTimeString().slice(0, 5) + ' 看过'
+export function PostLayout({ card, age, more, children }: {
+  card: { id: string; face: ReactNode; name: string; handle: string }; age: string; more: ReactNode; children: ReactNode
+}) {
   return (
     <article data-post={card.id}>
       <div className="entry">
@@ -97,19 +98,28 @@ function Entry({ card, ui, viewed }: { card: Card; ui: PostControls; viewed?: nu
           <div className="attribution">
             <strong>{card.name}</strong>
             <span className="x-handle">{card.handle}</span>
-            <span>· {age}</span>
-            <MoreButton post={card} ui={ui} />
+            {age && <span>· {age}</span>}
+            {more}
           </div>
-          <p>{card.text}</p>
-          {card.topic && <p className="topic">{card.topic}</p>}
-          <div className={card.second ? 'post-media photo-pair' : 'post-media'}>
-            <img src={card.image} alt={card.alt} draggable={false} />
-            {card.second && <img src={card.second.image} alt={card.second.alt} draggable={false} />}
-          </div>
-          <ActionRow post={card} ui={ui} />
+          {children}
         </div>
       </div>
     </article>
+  )
+}
+
+function Entry({ card, ui, viewed }: { card: Card; ui: PostControls; viewed?: number }) {
+  const age = viewed === undefined ? card.age : new Date(viewed).toTimeString().slice(0, 5) + ' 看过'
+  return (
+    <PostLayout card={card} age={age} more={<MoreButton post={card} ui={ui} />}>
+      <p>{card.text}</p>
+      {card.topic && <p className="topic">{card.topic}</p>}
+      <div className={card.second ? 'post-media photo-pair' : 'post-media'}>
+        <img src={card.image} alt={card.alt} draggable={false} />
+        {card.second && <img src={card.second.image} alt={card.second.alt} draggable={false} />}
+      </div>
+      <ActionRow post={card} ui={ui} />
+    </PostLayout>
   )
 }
 

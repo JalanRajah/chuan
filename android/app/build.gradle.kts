@@ -63,6 +63,9 @@ android {
     }
     // Only the debug browser gets the offline carousel examples. No site endpoints or credentials.
     sourceSets["debug"].assets.srcDir(rootProject.file("../preview/src/fixtures/carousel"))
+    for (variant in listOf("debug", "preview")) {
+        sourceSets[variant].java.srcDir("src/viewer/kotlin")
+    }
     sourceSets["main"].java.srcDir(if (nextWebKit) "src/nextWebKit/kotlin" else "src/stableWebKit/kotlin")
     if (nextWebKit) sourceSets["test"].java.srcDir("src/testNextWebKit/kotlin")
     testOptions { unitTests.isIncludeAndroidResources = true }
@@ -93,11 +96,14 @@ tasks.withType<Test>().configureEach {
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
 }
 
-// Do not add the entire preview folder to assets. It also holds source code and npm's cache.
+// Share the single-file UI without bundling node_modules or developer files.
 abstract class StageOfflinePreview : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val html: RegularFileProperty
+
+    @get:Input
+    abstract val live: Property<Boolean>
 
     @get:OutputDirectory
     abstract val destination: DirectoryProperty
@@ -105,13 +111,22 @@ abstract class StageOfflinePreview : DefaultTask() {
     @TaskAction
     fun stage() {
         val source = html.get().asFile
-        source.copyTo(destination.file(source.name).get().asFile, overwrite = true)
+        val target = destination.file(source.name).get().asFile
+        if (live.get()) {
+            // The live shell accepts images only from X's image CDN. Scripts stay local.
+            target.parentFile.mkdirs()
+            target.writeText(source.readText().replace("img-src data: blob:;", "img-src data: blob: https://pbs.twimg.com;"))
+        } else source.copyTo(target, overwrite = true)
     }
 }
 
-androidComponents.onVariants(androidComponents.selector().withBuildType("preview")) { variant ->
-    val preview = tasks.register<StageOfflinePreview>("stageOfflinePreview") {
-        html.set(rootProject.layout.projectDirectory.file("../preview/Chuan-Brand.html"))
+for (kind in listOf("preview", "debug")) {
+    androidComponents.onVariants(androidComponents.selector().withBuildType(kind)) { variant ->
+        val task = if (kind == "preview") "stageOfflinePreview" else "stageLiveShell"
+        val shell = tasks.register<StageOfflinePreview>(task) {
+            html.set(rootProject.layout.projectDirectory.file("../preview/Chuan-Brand.html"))
+            live.set(kind == "debug")
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(shell, StageOfflinePreview::destination)
     }
-    variant.sources.assets?.addGeneratedSourceDirectory(preview, StageOfflinePreview::destination)
 }

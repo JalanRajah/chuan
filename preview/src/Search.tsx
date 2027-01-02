@@ -72,10 +72,12 @@ export function Search({
   site,
   webVideo,
   offline,
+  onFind,
 }: {
   site: SiteSearch
   webVideo: boolean
   offline: boolean
+  onFind?: (query: string) => void
 }) {
   const field = useRef<HTMLInputElement>(null)
   const area = useRef<HTMLFormElement>(null)
@@ -167,6 +169,11 @@ export function Search({
     const url = resolveSearch(site, term)
     if (!url) {
       tell('当前平台无法搜索这个关键词')
+      return
+    }
+    if (onFind) {
+      onFind(term)
+      close()
       return
     }
     if (offline) {

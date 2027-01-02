@@ -27,6 +27,7 @@ internal fun previewPageUrl(hardware: String, abi: String?): String {
 /** The preview variant has no network permission, social sessions or JavaScript bridge. */
 class PreviewActivity : ComponentActivity() {
     private lateinit var viewer: WebView
+    private lateinit var statusBar: PreviewStatusBar
     private var safeArea = Insets.NONE
     private val previewUrl = previewPageUrl(Build.HARDWARE, Build.SUPPORTED_ABIS.firstOrNull())
 
@@ -34,9 +35,8 @@ class PreviewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val icons = WindowCompat.getInsetsController(window, window.decorView)
-        icons.isAppearanceLightStatusBars = false
-        icons.isAppearanceLightNavigationBars = false
+        statusBar = PreviewStatusBar(window)
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = false
         val loader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
@@ -71,6 +71,7 @@ class PreviewActivity : ComponentActivity() {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             if (bars != safeArea) {
                 safeArea = bars
+                statusBar.insets = bars
                 applySafeArea()
             }
             insets
@@ -107,6 +108,7 @@ class PreviewActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        statusBar.stop()
         viewer.onPause()
         super.onPause()
     }
@@ -114,6 +116,7 @@ class PreviewActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewer.onResume()
+        statusBar.start()
     }
 
     override fun onDestroy() {

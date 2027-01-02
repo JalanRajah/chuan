@@ -1,8 +1,9 @@
 import type { ActionSite } from './platform'
 
 export type Platform = ActionSite['value']
-export type Profile = { handle: string; name: string; sampleImage?: number }
-export type Accounts = { active: string | null; saved: Profile[] }
+// Live handles are window-scoped selection keys. Only the label is displayed.
+export type Profile = { handle: string; name: string; sampleImage?: number; label?: string; photo?: string }
+export type Accounts = { active: string | null; saved: Profile[]; addLabel?: string }
 export type SelectAccount = (site: Platform, handle: string) => void
 export type AccountBook = Record<Platform, Accounts>
 

@@ -41,6 +41,8 @@ export function usePlatformActions(site: ActionSite, select: (action: PlatformAc
   const [menu, setMenu] = useState<Menu | null>(null)
   const position = useRef<HTMLDivElement>(null)
   const open = !!menu && !menu.closing
+  const actions = !accounts.addLabel ? site.actions : site.actions.filter(action =>
+    (site.value !== 'ig' || action.id === 'reels') && (site.value !== 'xhs' || action.id === 'notes'))
   const clear = () => setMenu(null)
 
   function dismiss(action?: PlatformAction) {
@@ -112,9 +114,9 @@ export function usePlatformActions(site: ActionSite, select: (action: PlatformAc
             orientation="vertical"
             aria-label={site.label + ' 功能'}
             className="platform-actions"
-            style={{ '--count': site.actions.length + 1 } as CSSProperties}
+            style={{ '--count': actions.length + 1 } as CSSProperties}
           >
-            {site.actions.map((action, index) => (
+            {actions.map((action, index) => (
               <GlassButtonGroup
                 key={action.id}
                 className="platform-action"
@@ -140,7 +142,7 @@ export function usePlatformActions(site: ActionSite, select: (action: PlatformAc
                 </GlassButtonGroupItem>
               </GlassButtonGroup>
             ))}
-            <AccountSelect key={site.value} kind="actions" index={site.actions.length}
+            <AccountSelect key={site.value} kind="actions" index={actions.length}
               site={site.value} label={site.label} accounts={accounts} onAccount={onAccount} onPicked={() => dismiss()} />
           </GlassButtonGroup>
         </div>

@@ -12,9 +12,12 @@ import { usePlatformActions } from './PlatformActions'
 import clip from './media/clip.mp4'
 import avatar from './media/avatar.jpg'
 import { XFeed } from './XFeed'
+import { LiveFeed, SiteControls } from './LiveFeed'
+import { emptyAccounts, liveMode, useLive } from './live'
 import instagramIcon from './media/instagram.svg'
 import xIcon from './media/x.svg'
 import './style.css'
+import './live.css'
 
 import { ig, x, xhs as red, dy, sectionFor, type PlatformAction, type SectionAction } from './platform'
 import { Search } from './Search'
@@ -28,10 +31,11 @@ import tokyo from './media/tokyo.webp'
 import redIcon from './media/red.svg'
 import dyIcon from './media/dy.svg'
 
-// The Android preview is an isolated asset, with system bars supplied by the OS.
+// The bundled Android viewer has real system bars, including when used with live sessions.
 const longAccountDemo = new URLSearchParams(location.search).get('accounts') === 'many'
 const androidPreview = location.origin === 'https://appassets.androidplatform.net'
 document.documentElement.toggleAttribute('data-android-preview', androidPreview)
+document.documentElement.toggleAttribute('data-live', liveMode)
 document.documentElement.toggleAttribute('data-css-glass', androidPreview && new URLSearchParams(location.search).get('glass') === 'css')
 
 const platforms = [
@@ -419,7 +423,7 @@ function Viewer() {
   const [dockOrder, setDockOrder] = useState(() => readDockOrder(platforms.map(p => p.value), sampleIds))
   // Keep every panel mounted, including an unpinned page currently being read.
   const pinned = useMemo(() => dockOrder.flatMap(id => platforms.filter(p => p.value === id)), [dockOrder])
-  const [startPage, setStartPage] = useState(() => readStartPage(platforms))
+  const [startPage, setStartPage] = useState(() => readStartPage(liveMode ? [x, ...platforms] : platforms))
   // An explicit preview link takes priority for this visit only.
   const [tab, setTab] = useState<Platform>(
     () => platforms.find((item) => item.value === location.hash.slice(1))?.value ?? startPage,
@@ -439,8 +443,17 @@ function Viewer() {
   const startLink = useRef<HTMLButtonElement>(null)
   const platformLink = useRef<HTMLButtonElement>(null)
   const returnFocus = useRef<typeof settingsButton | null>(null)
-  const [book, setBook] = useState(longAccountDemo ? manyAccounts : readAccounts)
+  const [book, setBook] = useState(liveMode ? emptyAccounts : longAccountDemo ? manyAccounts : readAccounts)
   function chooseAccount(platform: Platform, handle: string) {
+    if (liveMode) {
+      if (handle === '+add' || book[platform].active !== handle) {
+        reader.send(handle === '+add' ? 'add' : 'account', { site: platform, key: handle })
+        setTab(platform)
+        setPages(previous => ({ ...previous, [platform]: undefined }))
+        if (sheetOpen) dismissSettings()
+      }
+      return
+    }
     const next = selectAccount(book, platform, handle)
     if (next === book) return
     setBook(next)
@@ -448,15 +461,24 @@ function Viewer() {
   }
   const selected = book[tab].active
   const [pages, setPages] = useState<Partial<Record<Platform, SectionAction>>>({})
-  const page = pages[tab]
   function changePage(next?: PlatformAction) {
+    if (liveMode) {
+      if (tab === 'x' && !next && !pages.x && reader.timeline === 'x-following') next = x.actions[0]
+      const id = next?.id
+      if (tab === 'x' && (id === 'x-following' || id === 'for-you')) reader.resetFeed(id)
+      if (id && id !== 'history' && id !== 'profile') reader.send('action', { id })
+      if (tab !== 'x') return
+      if (id === 'x-following') next = undefined
+    }
     const section = sectionFor(next)
     setPages(previous => previous[tab] === section ? previous : { ...previous, [tab]: section })
   }
   const actions = usePlatformActions(current, changePage, book[tab], chooseAccount)
-  const day = tab === 'x' || tab === 'xhs'
+  const reader = useLive(tab, actions.open || sheetOpen, setBook)
+  const page = pages[tab] ?? (liveMode && tab === 'x' && reader.timeline === 'x-following' ? x.actions[1] : undefined)
+  const day = liveMode ? !reader.page?.video : tab === 'x' || tab === 'xhs'
   const visible = !sheetOpen
-  const video = (tab === 'dy' && !page) || page?.id === 'reels'
+  const video = liveMode ? !!reader.page?.video : (tab === 'dy' && !page) || page?.id === 'reels'
   useKeyboard()
   useOverlayInk(tab, selected, sheetOpen, page)
 
@@ -524,13 +546,13 @@ function Viewer() {
         }
       }
       if (sheetOpen) settingsBack()
-      else if (page && document.getElementById('topsearch')?.dataset.phase === 'closed') showFeed()
+      else if (page && !reader.header && document.getElementById('topsearch')?.dataset.phase === 'closed') showFeed()
       else return
       e.preventDefault()
     }
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
-  }, [settingsPage, actions.open, page, tab])
+  }, [settingsPage, actions.open, page, tab, reader.header])
   useEffect(() => {
     document.documentElement.classList.toggle('daylight', day)
   }, [day])
@@ -566,16 +588,29 @@ function Viewer() {
           className={day ? 'dock day' : 'dock'}
           style={{ width: pinned.length * SLOT + 6 }}
         >
-          {content('ig', <Ocean />)}
-          {content('x', <XFeed active={tab === 'x' && visible && !pages.x} profile={activeProfile(book.x)} />)}
-          {content('xhs', <Notes />)}
-          {content('dy', <Reels visible={tab === 'dy' && !page && visible} />)}
+          {liveMode ? platforms.map(platform => (
+            <GlassTabBarPanel key={platform.value} value={platform.value}>
+              {platform.value === 'x' && <div hidden={reader.website || reader.page?.surface === 'opening' || reader.page?.surface === 'error'}>
+                {page && tab === 'x' && <button className="section-back" onClick={showFeed} aria-label="返回当前平台首页">‹ {page.label}</button>}
+                <LiveFeed key={reader.generation + '-' + (pages.x?.id ?? '')} reader={reader} back={showFeed}
+                  active={tab === 'x' && visible && !actions.open} profile={activeProfile(book.x)}
+                  view={pages.x?.id ?? reader.timeline} />
+              </div>}
+            </GlassTabBarPanel>
+          )) : <>
+            {content('ig', <Ocean />)}
+            {content('x', <XFeed active={tab === 'x' && visible && !pages.x} profile={activeProfile(book.x)} />)}
+            {content('xhs', <Notes />)}
+            {content('dy', <Reels visible={tab === 'dy' && !page && visible} />)}
+          </>}
         </GlassTabBar>
+        {liveMode && <SiteControls reader={reader} />}
         {actions.layer}
         <Search
           key={tab + '-' + selected}
           site={current}
           offline={androidPreview}
+          onFind={liveMode && tab === 'x' ? reader.setQuery : undefined}
           webVideo={video && visible}
         />
       </div>
@@ -604,4 +639,6 @@ function Viewer() {
     </>
   )
 }
-createRoot(document.getElementById('viewer')!).render(<Viewer />)
+createRoot(document.getElementById('viewer')!).render(
+  liveMode && !window.chuanLive ? <p role="alert">请更新 Android System WebView 后重试</p> : <Viewer />
+)

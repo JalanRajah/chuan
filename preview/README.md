@@ -4,8 +4,8 @@
 
 ## 运行
 
-- **最新的 X 网页交互** 按[本地开发](#本地开发)启动开发服务器并打开 `/#x`，或在浏览器打开构建生成的 `dist/Chuan-Brand.html`。仓库根目录下的 `preview/Chuan-Brand.html` 与 Android 预览 APK 保持同步，目前仍使用上一版 X 页面。
-- **Android 模拟器** 选用同一条 `main` 分支的 [`preview` 构建变体](../README.md#在-android-模拟器预览)。应用使用内置的 `Chuan-Brand.html`，无联网权限。提交搜索后会提示未发送搜索词。访问真实网页的 `debug` 变体沿用原有界面。
+- **X 交互预览** 按[本地开发](#本地开发)启动开发服务器并打开 `/#x`，或在浏览器打开构建生成的 `dist/Chuan-Brand.html`。Android 预览包使用仓库中的 `preview/Chuan-Brand.html`，包含同一套 X 时间线和帖子操作。
+- **Android 模拟器** 选择 [`debug`](../README.md#在-android-模拟器预览)，运行同一套界面并读取本机真实 X 会话。再点已选中的 X 图标，选择「切换账号 → 添加账号」。`preview` 仅供检查离线样例，无联网权限。
 - **浏览器** 下载 [Chuan-Brand.html](https://github.com/JalanRajah/chuan/raw/refs/heads/main/preview/Chuan-Brand.html) 并打开。预览内容都在单文件内，输入时没有远程请求。主动提交后会在新标签页打开当前平台的搜索网址，实际结果受平台登录和访问条件影响。
 - 在独立预览的网址末尾加上 `#ig`、`#x`、`#xhs` 或 `#dy` 可指定启动平台。
 
@@ -61,7 +61,7 @@ npm test
 npm run build
 ```
 
-`npm run dev` 启动开发服务器。要把修改同步给 Android 模拟器，将 `dist/Chuan-Brand.html` 复制到本目录覆盖 `Chuan-Brand.html`，再运行 `preview`。仅运行 Android 版无需前端工具链。
+`npm run dev` 启动开发服务器。要把修改同步给 Android 模拟器，将 `dist/Chuan-Brand.html` 复制到本目录覆盖 `Chuan-Brand.html`，再运行 `debug`。仅运行 Android 版无需前端工具链。
 
 检查长按动效时，分别按住正中和两侧的图标。图标应以自身中心为原点平滑放大约 10%，保持原来的颜色和轮廓。拖入底栏时，只有与底栏重叠的部分出现玻璃折射。轻微移动手指时图标应留在原位，底栏减号保持可见。松手后检查转盘位置和底栏顺序均未变化。
 

@@ -27,6 +27,11 @@ const colors = [
   '#8b3cf0, #a24fe6 34%, #d071c8 68%, #f6a0b8',
 ]
 export function AccountAvatar({ site, profile }: { site: Platform; profile: Profile }) {
+  if (profile.label !== undefined) {
+    return profile.photo
+      ? <img alt="" draggable={false} className="pik-av" src={profile.photo} />
+      : <span aria-hidden="true" className="pik-av live-initial">{Array.from(profile.name)[0]}</span>
+  }
   const photo = typeof profile.sampleImage === 'number' ? extraPortraits[profile.sampleImage] : portraits[site][profile.handle]
   if (photo) return <img alt="" draggable={false} className="pik-av" src={photo} />
   const hue = Array.from(profile.handle).reduce((total, c) => total + c.charCodeAt(0), 0) % colors.length
@@ -62,13 +67,13 @@ export function AccountPickerTrigger({ site, label, accounts, maxFaces, open, on
   const reduce = useReducedMotion()
   const active = activeProfile(accounts)
   // Show all signed-in identities. The front avatar is the one currently in use.
-  const profiles = active ? [active, ...accounts.saved.filter(p => p !== active)] : []
+  const profiles = active ? [active, ...accounts.saved.filter(p => p !== active)] : accounts.saved
   const overflow = profiles.length > maxFaces
   const shown = profiles.slice(0, overflow ? maxFaces - 1 : maxFaces)
   const width = shown.length ? 28 + 18 * (shown.length - 1) : 0
   return (
     <button type="button" className="pik-pill" id={'accounts-' + site}
-      aria-label={label + ' 账号，' + (active ? '共 ' + profiles.length + ' 个' : '未登录')}
+      aria-label={label + ' 账号，' + (profiles.length ? '共 ' + profiles.length + ' 个' : '未登录')}
       data-glass-host={anchor ? '' : undefined} aria-haspopup={anchor !== undefined ? 'listbox' : undefined}
       aria-expanded={open} aria-controls={open ? 'picker-' + site : undefined} onClick={onToggle}>
       {anchor}

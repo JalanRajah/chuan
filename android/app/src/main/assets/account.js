@@ -5,7 +5,8 @@ function readAccount(site, host, path, identityOnly = false) {
 
   const controls = {
     x: {
-      self: '[data-testid="SideNav_AccountSwitcher_Button"], [data-testid="DashButton_ProfileIcon_Link"]',
+      self: '[data-testid="SideNav_AccountSwitcher_Button"], [data-testid="DashButton_ProfileIcon_Link"]' +
+        (identityOnly ? ', header button[aria-label*="account" i]:has(img), header button[aria-label*="账号"]:has(img)' : ''),
       profile: 'a[data-testid="AppTabBar_Profile_Link"]',
       inbox: '[data-testid="AppTabBar_DirectMessage_Link"]'
     },
@@ -25,7 +26,7 @@ function readAccount(site, host, path, identityOnly = false) {
   }[site]
   if (!controls) return null
   const outsidePost = el =>
-    !el.closest('article, .note-item, .note-container, [data-testid="tweet"], [data-e2e="feed-active-video"]')
+    !el.closest('article, [role="article"], .note-item, .note-container, [data-testid="tweet"], [data-e2e="feed-active-video"]')
   const nav = selector => [...document.querySelectorAll(selector)].find(outsidePost)
   const profile = controls.profile && nav(controls.profile)
   const self = nav(controls.self) || profile
@@ -66,7 +67,7 @@ function readAccount(site, host, path, identityOnly = false) {
     if (user) handle = '@' + user
   }
   const alt = picture?.alt?.trim().replace(/(?:['’]s profile picture|的头像)$/i, '').trim() || ''
-  if (!name && alt && !generic.test(alt) && !/profile picture|avatar|https?:/i.test(alt)) name = alt
+  if (!name && alt && !generic.test(alt) && !/profile (picture|photo|image)|avatar|account menu|https?:/i.test(alt)) name = alt
   if (generic.test(name)) name = ''
   if (!name && handle) name = handle.slice(1)
 

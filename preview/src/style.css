@@ -433,17 +433,6 @@ html[data-android-preview] main#viewer {
   --safe: max(var(--android-bottom, 0px), env(safe-area-inset-bottom, 0px));
   --air: 12px;
 }
-/* A local shadow keeps the system icons legible over white posts. */
-html[data-android-preview].daylight #viewer::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 120px calc(2 * var(--safeTop)) at 0 0, #0009, transparent),
-    radial-gradient(ellipse 144px calc(2 * var(--safeTop)) at 100% 0, #0009, transparent);
-}
 :is(.dock, .platform-dock-preview) .platform-icon,
 .dock [role='tab'] > span:first-child {
   height: 23px;
@@ -569,6 +558,14 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
 /* The first byline clears the floating controls. The gap scrolls away with the post. */
 .x-reading > article:first-child {
   margin-block-start: calc(var(--safeTop) + var(--air) + 40px);
+}
+/* Split columns can be dark behind the clock but light behind the battery.
+   Keep the scroller's own background under both. Full-bleed media stays edge to edge. */
+html[data-android-preview] :is(.x-reading:not([data-view='profile']), .notes) {
+  border-block-start: var(--safeTop) solid transparent;
+}
+html[data-android-preview] .x-reading:not([data-view='profile']) > article:first-child {
+  margin-block-start: calc(var(--air) + 40px);
 }
 .x-reading img {
   display: block;
