@@ -18,8 +18,8 @@
 //   </GlassTabBar>
 //
 // Press a tab and the selection comes to it and lifts into a lens; drag, and the lens follows,
-// longer and thinner the faster it goes. The bar swells under the press, and dragged past either
-// end it stretches after the pointer and springs back when let go. The motion is moerat's Liquid
+// longer and thinner the faster it goes. The bar swells under the press while its centre
+// stays anchored above the safe area. The motion is moerat's Liquid
 // Glass's, in `glass-tab-bar-motion.ts`, and so is the way the lens bends (`tabLens` in the engine's
 // shader); the bar's glass, its light, rim and shadow, is this kit's.
 //
@@ -36,12 +36,13 @@
 // the pill simply moves to the chosen tab. Colours: `--tab-bar-accent` is the chosen tab's.
 // MIT, from bilalgursen/liquid-glass. Local changes for Chuan:
 // expose the GlassCard clear face, keep the accessible names in icon-only layouts,
-// and respect vertical drags claimed by the parent.
+// share the gesture path with CSS and report reselects only for taps.
 // The lens, springs and selection semantics remain upstream's.
 
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs'
 import { useEffect, useRef, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
+import { attachDockGestures } from '../dock'
 import { drawAround, drawDom } from './dom-snapshot'
 import { getGlassEngine, rgbCss, settled, surfaceColorOf, type GlassView, type Rgb } from './engine'
 import { GlassLayer, stretchGlass, type GlassOptics } from './glass-layer'
@@ -65,6 +66,10 @@ export type GlassTabBarProps<T extends string> = {
   /** Where to start when the bar keeps its own value. Default: the first item. */
   defaultValue?: NoInfer<T>
   onValueChange?: (value: NoInfer<T>) => void
+  /** Open or close the selected platform’s toolbar, without selecting a different panel. */
+  onReselect?: (tab: HTMLElement) => void
+  actionsExpanded?: boolean
+  onDismissActions?: () => void
   'aria-label': string
   /** Which glass: the kit's own `liquid`, the milky `frosted`, or `hybrid`, frosted with a brighter rim whose light follows the pointer (see glass-surface.tsx). Default: the nearest GlassSurfaceProvider's, else `hybrid` (`liquid` where you tint or tune the glass yourself). */
   surface?: GlassSurface | 'clear'
@@ -104,8 +109,10 @@ const PAD = { x: 32, top: 20, bottom: 44 }
 /** From here on the lens covers what is under it, and the tabs read as unchosen around it. */
 const COVERS = 0.25
 /** Runs the lens and the bar's stretch on the host (the tab list). */
-function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject<HTMLSpanElement | null>, canvasRef: RefObject<HTMLCanvasElement | null>, index: number, count: number, live: boolean, lensGlass: GlassTabBarLens) {
+function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject<HTMLSpanElement | null>, canvasRef: RefObject<HTMLCanvasElement | null>, index: number, count: number, live: boolean, lensGlass: GlassTabBarLens, onDismissActions?: () => void) {
   const selectRef = useRef<((i: number) => void) | null>(null)
+  const dismissRef = useRef(onDismissActions)
+  dismissRef.current = onDismissActions
   const liveRef = useRef(live)
   liveRef.current = live
 
@@ -115,7 +122,9 @@ function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject
     const canvas = canvasRef.current
     const ctx = canvas?.getContext('2d')
     const engine = getGlassEngine()
-    if (!host || !pill || !canvas || !ctx || !engine) return
+    if (!host) return
+    const dismiss = () => dismissRef.current?.()
+    if (!pill || !canvas || !ctx || !engine) return attachDockGestures(host, dismiss)
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
 
     const tabs = () => [...host.querySelectorAll<HTMLElement>('[role="tab"]')]
@@ -361,77 +370,39 @@ function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject
       run()
     }
 
-    // Press, drag, release. The pointer is not captured: the bar listens on the window for the one that holds it.
-    let finger = -1
-    let rest = { left: 0, top: 0 }
-    /** When a press of ours last chose: the click the browser makes of it is not a second choice. */
-    let letGoAt = -Infinity
-    const local = (e: PointerEvent) => ({ x: e.clientX - rest.left, y: e.clientY - rest.top })
-    const onMove = (e: PointerEvent) => {
-      if (e.pointerId !== finger || e.defaultPrevented) return
-      motion.move(local(e))
-      run()
-    }
-    const letGo = () => {
-      finger = -1
-      removeEventListener('pointermove', onMove)
-      removeEventListener('pointerup', onUp)
-      removeEventListener('pointercancel', onUp)
-    }
-    const onUp = (e: PointerEvent) => {
-      if (e.pointerId !== finger) return
-      letGo()
-      const chose = e.type === 'pointerup' && !e.defaultPrevented
-      const i = motion.release(chose)
-      run()
-      if (!chose) return
-      letGoAt = performance.now()
-      const tab = tabs()[i]
-      if (tab && i !== chosen()) {
-        tab.click()
-        // A choice its owner turned down: the selection goes back.
+    // The same recognizer chooses a slot with or without WebGL. The lens only
+    // renders the preview, so a release can never send a second selection.
+    const detach = attachDockGestures(host, dismiss, {
+      press(i) {
+        if (lost || reduced.matches || !view.visible) return false
+        if (!now) {
+          size = measure()
+          motion.layout(size)
+          motion.rest(Math.max(0, chosen()))
+        }
+        const slot = size.slots[i]
+        if (!slot || !motion.press({ x: slot.x, y: size.h / 2 })) return false
+        page.stale = labels.stale = true
+        run()
+        return true
+      },
+      move(x) {
+        if (!motion.held) return
+        motion.move({ x, y: size.h / 2 }, false)
+      },
+      release(i) {
+        if (!motion.held) return
+        if (i !== null && motion.over !== i) motion.move({ x: size.slots[i].x, y: size.h / 2 }, false)
+        motion.release(i !== null)
+        run()
         requestAnimationFrame(() => selectRef.current?.(chosen()))
-      }
-    }
-    const onDown = (e: PointerEvent) => {
-      // The tab is focused as the finger lifts, before the browser knows it was a finger: the ring is for the keyboard.
-      host.dataset.glassPointed = ''
-      if (e.button !== 0 || finger !== -1 || lost || reduced.matches || !view.visible) return
-      if (!now) {
-        size = measure()
-        motion.layout(size)
-        motion.rest(Math.max(0, chosen()))
-      }
-      rest = restAt()
-      page.stale = labels.stale = true
-      if (!motion.press(local(e))) return
-      finger = e.pointerId
-      addEventListener('pointermove', onMove)
-      addEventListener('pointerup', onUp)
-      addEventListener('pointercancel', onUp)
-      run()
-    }
-    const onClick = (e: MouseEvent) => {
-      if (!e.isTrusted || e.detail === 0 || performance.now() - letGoAt > 500) return
-      e.preventDefault()
-      e.stopPropagation()
-    }
-    const onKeyDown = () => {
-      delete host.dataset.glassPointed
-    }
-    const onDragStart = (e: DragEvent) => {
-      if (finger !== -1) e.preventDefault()
-    }
+      },
+    })
     const onScroll = () => {
       if (!now) return
       page.stale = true
       again()
     }
-    host.addEventListener('pointerdown', onDown)
-    // On the window: Tab is pressed before the bar has the focus.
-    addEventListener('keydown', onKeyDown, { capture: true })
-    host.addEventListener('click', onClick, { capture: true })
-    host.addEventListener('dragstart', onDragStart)
     addEventListener('scroll', onScroll, { passive: true, capture: true })
     const io = new IntersectionObserver(([entry]) => {
       view.visible = entry.isIntersecting
@@ -451,15 +422,11 @@ function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject
     stretchGlass(host, 1, 1, STRETCH)
 
     return () => {
-      letGo()
+      detach()
       stop()
       engine.remove(view)
       io.disconnect()
       ro.disconnect()
-      host.removeEventListener('pointerdown', onDown)
-      removeEventListener('keydown', onKeyDown, { capture: true })
-      host.removeEventListener('click', onClick, { capture: true })
-      host.removeEventListener('dragstart', onDragStart)
       removeEventListener('scroll', onScroll, { capture: true })
       selectRef.current = null
     }
@@ -470,14 +437,25 @@ function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject
   }, [index])
 }
 
-function Bar<T extends string>({ items, value, surface, lens, tint, blur, optics, live = false, 'aria-label': label }: Pick<GlassTabBarProps<T>, 'items' | 'surface' | 'lens' | 'tint' | 'blur' | 'optics' | 'live' | 'aria-label'> & { value: T | null }) {
+// The editor needs the same glass as the reader, without the tab-selection gestures.
+type BarGlassProps = Pick<ComponentProps<typeof GlassLayer>, 'surface' | 'look' | 'tint' | 'blur' | 'live' | 'optics' | 'backdrop' | 'except' | 'pull' | 'disabled' | 'droplet' | 'restHeight'>
+
+export function TabBarGlass({ surface, optics, look, ...props }: BarGlassProps) {
+  return (
+    <GlassLayer {...props} surface={surface} look={look ?? (surface === 'clear' ? { amount: 0.5, adaptive: true } : undefined)}
+      floating swell={false} flash={FLASH} slack={{ x: 40, y: 40, fixedWidth: true }}
+      optics={optics ? { ...OPTICS, ...optics } : OPTICS} />
+  )
+}
+
+function Bar<T extends string>({ items, value, onReselect, actionsExpanded, onDismissActions, surface, lens, tint, blur, optics, live = false, 'aria-label': label }: Pick<GlassTabBarProps<T>, 'items' | 'onReselect' | 'actionsExpanded' | 'onDismissActions' | 'surface' | 'lens' | 'tint' | 'blur' | 'optics' | 'live' | 'aria-label'> & { value: T | null }) {
   const host = useRef<HTMLDivElement>(null)
   const pill = useRef<HTMLSpanElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const fallback = useGlassSurface(surface === 'clear' ? undefined : surface, tint === undefined && blur === undefined && !optics ? DEFAULT_SURFACE : 'liquid') // (A tint, a frost or optics of yours are those of `liquid`.)
   const glass = surface === 'clear' ? surface : fallback
   const index = items.findIndex((item) => item.value === value)
-  useTabBar(host, pill, canvas, index, items.length, live, lens ?? (glass === 'liquid' ? 'liquid' : 'frosted'))
+  useTabBar(host, pill, canvas, index, items.length, live, lens ?? (glass === 'liquid' ? 'liquid' : 'frosted'), onDismissActions)
   const column = `(100% - ${2 * ROW_IN}px) / ${items.length}`
   return (
     <TabsList
@@ -488,7 +466,7 @@ function Bar<T extends string>({ items, value, surface, lens, tint, blur, optics
       style={{ padding: `4px ${ROW_IN}px` }}
     >
       {/* The glass layer must be the host's first child. */}
-      <GlassLayer surface={glass} look={glass === 'clear' ? { amount: 0.5, adaptive: true } : undefined} floating tint={tint} blur={blur} live={live} swell={false} flash={FLASH} slack={{ x: 40, y: 40, fixedWidth: true }} optics={optics ? { ...OPTICS, ...optics } : OPTICS} />
+      <TabBarGlass surface={glass} tint={tint} blur={blur} live={live} optics={optics} />
       {/* The resting selection. Its width is a variable, so that the motion can write `width` and take it away again. While it moves its place is written by the motion, and it fades as the lens takes over. */}
       <span
         ref={pill}
@@ -501,6 +479,8 @@ function Bar<T extends string>({ items, value, surface, lens, tint, blur, optics
         <TabsTab
           key={item.value}
           aria-label={item.label}
+          aria-expanded={item.value === value && onReselect ? !!actionsExpanded : undefined}
+          onClick={item.value === value && onReselect ? (event) => onReselect(event.currentTarget) : undefined}
           value={item.value}
           disabled={item.disabled}
           className={`relative flex min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-px rounded-full px-0.5 pt-px text-[10px] leading-3 font-semibold tracking-[.01em] outline-none focus-visible:ring-2 [[data-glass-pointed]_&]:ring-0 focus-visible:ring-[#3291FF] focus-visible:ring-inset data-disabled:cursor-default data-disabled:opacity-40 ${
@@ -531,9 +511,11 @@ export function GlassTabBar<T extends string>({ items, value, defaultValue, onVa
       {({ value: chosen }) => (
         <>
           {children}
-          <div className={`max-w-full ${className}`} style={{ width: items.length * 86 + 2 * ROW_IN, ...style }}>
-            <Bar items={items} value={chosen} {...bar} />
-          </div>
+          {items.length > 0 && (
+            <div className={`max-w-full ${className}`} style={{ width: items.length * 86 + 2 * ROW_IN, ...style }}>
+              <Bar key={items.map(item => item.value).join(',')} items={items} value={chosen} {...bar} />
+            </div>
+          )}
         </>
       )}
     </Tabs>

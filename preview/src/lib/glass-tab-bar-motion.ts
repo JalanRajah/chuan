@@ -253,12 +253,12 @@ export function createTabBarMotion(size: TabBarSize, selected: number) {
       raisedFor = 0
       return true
     },
-    move(p: { x: number; y: number }) {
+    move(p: { x: number; y: number }, pullBar = true) {
       if (!hold) return
       const way = p.x - hold.from.x
       const next = tabAt(p.x)
       hold.over = next >= 0 ? next : nearest(p.x)
-      pullTo(p)
+      if (pullBar) pullTo(p)
       if (way === 0 && !hold.dragged) return
       hold.dragged = true
       const half = (at.slots[hold.over]?.w ?? wide) / 2

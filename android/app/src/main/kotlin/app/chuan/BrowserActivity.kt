@@ -9,7 +9,9 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.viewinterop.AndroidView
@@ -83,20 +85,25 @@ class BrowserActivity : ComponentActivity(), BrowserWindow {
             tabs.setInsets(ReaderInsets((safe.top / density).roundToInt(), (safe.bottom / density).roundToInt()))
             insets
         }
-        controller = BrowserController(tabs, null, lifecycleScope, ::showMessage)
+        controller = BrowserController(tabs, null, lifecycleScope, ::showMessage, settings = loadAppSettings())
         stack.addView(ComposeView(this).apply {
             setContent {
-                // White system icons stay readable over the reader's shaded edges.
-                val night = LocalConfiguration.current.uiMode and Configuration.UI_MODE_NIGHT_MASK
-                val darkIcons = !controller.edgeToEdge && night != Configuration.UI_MODE_NIGHT_YES
-                LaunchedEffect(darkIcons) {
+                // The status bar remains over the page. The navigation area follows the sheet.
+                val night = LocalConfiguration.current.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                    Configuration.UI_MODE_NIGHT_YES
+                val darkStatusIcons = !controller.edgeToEdge && !night
+                val darkNavigationIcons = (controller.panel is Panel.Settings || !controller.edgeToEdge) && !night
+                LaunchedEffect(darkStatusIcons, darkNavigationIcons) {
                     WindowCompat.getInsetsController(window, stack).apply {
-                        isAppearanceLightStatusBars = darkIcons
-                        isAppearanceLightNavigationBars = darkIcons
+                        isAppearanceLightStatusBars = darkStatusIcons
+                        isAppearanceLightNavigationBars = darkNavigationIcons
                     }
                 }
-                BrowserScreen(controller) { size ->
-                    AndroidView(factory = { pane }, modifier = size)
+                val samples = remember { assets.carouselSamples() }
+                CompositionLocalProvider(LocalCarouselSamples provides samples) {
+                    BrowserScreen(controller) { size ->
+                        AndroidView(factory = { pane }, modifier = size)
+                    }
                 }
             }
         })

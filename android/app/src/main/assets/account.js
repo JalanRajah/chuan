@@ -1,6 +1,6 @@
 // One snapshot of the signed-in user's navigation controls on explicit interaction.
 // Never inspect the feed, message bodies, login fields or browser storage.
-function readAccount(site, host, path, sidebar = false) {
+function readAccount(site, host, path, identityOnly = false) {
   if (window !== top || location.origin !== 'https://' + host || location.pathname !== path) return null
 
   const controls = {
@@ -44,37 +44,6 @@ function readAccount(site, host, path, sidebar = false) {
     }
   }
   const text = el => el?.textContent?.trim().slice(0, 64) || ''
-  // Only the current user's own navigation links count. No requests or clicks.
-  function xCounts(handle) {
-    const counts = { following: null, followers: null }
-    if (!handle) return counts
-    const owner = handle.slice(1).toLowerCase()
-    const roots = 'nav, header, [role="navigation"], [role="banner"], [data-testid="Drawer"], ' +
-      '[data-testid="DrawerHeader"], [data-testid="SideNav"], ' + controls.self
-    const links = document.querySelectorAll(':is(' + roots + ') a:is([href*="/follow" i], [href*="/verified_followers" i])')
-    for (const link of links) {
-      if (!outsidePost(link) || link.closest('[data-testid="UserCell"]') || link.origin !== location.origin) continue
-      const match = link.pathname.match(/^\/(\w{1,15})\/(following|followers|verified_followers)\/?$/i)
-      if (!match || match[1].toLowerCase() !== owner) continue
-      const route = match[2].toLowerCase()
-      const key = route === 'following' ? 'following' : 'followers'
-      if (counts[key] != null) continue
-      const label = key === 'following'
-        ? /following|正在关注|正在關注|正在跟隨|关注中/i
-        : /followers?|关注者|關注者|跟隨者|粉丝|粉絲/i
-      for (const raw of [text(link), link.getAttribute('aria-label'), link.title]) {
-        // X can point the total followers label at the verified followers tab.
-        if (!raw || raw.length > 64 || (route === 'verified_followers' && !label.test(raw))) continue
-        const value = raw.replace(label, '').trim().replace(/\s+/g, ' ').replace(/ ([kmb万萬亿億])/i, '$1')
-        if (/^[0-9][0-9,. ]*[kmb万萬亿億]?\+?$/i.test(value)) {
-          counts[key] = value
-          break
-        }
-      }
-      if (counts.following && counts.followers) break
-    }
-    return counts
-  }
   const generic = /^(?:profile|me|我的?|头像|个人主页|个人中心|用户头像|默认头像|请先登录|登录|log in|sign in)$/i
   let name = text(self?.querySelector('[data-e2e="user-name"], .user-name, .nickname, [data-testid="UserName"]'))
   let handle = ''
@@ -82,15 +51,13 @@ function readAccount(site, host, path, sidebar = false) {
     const labels = [...(self?.querySelectorAll('span') || [])].filter(e => !e.childElementCount).map(text).filter(Boolean)
     const user = profile?.origin === location.origin ? profile.pathname.match(/^\/(\w{1,15})\/?$/)?.[1] : null
     handle = labels.find(t => /^@\w{1,15}$/.test(t)) || (user ? '@' + user : '')
-    // No inbox access or account registration just for opening the drawer.
-    if (sidebar) {
+    if (identityOnly) {
       // Some mobile headers expose only the signed-in user's avatar button.
       const owner = self?.querySelector('[data-testid^="UserAvatar-Container-"]')
         ?.getAttribute('data-testid')?.match(/^UserAvatar-Container-(\w{1,15})$/)?.[1]
       if (!handle && owner) handle = '@' + owner
       if (owner && handle.toLowerCase() !== '@' + owner.toLowerCase()) return null
       if (user && handle.toLowerCase() !== '@' + user.toLowerCase()) return null
-      return { handle, avatar: thumbnail(), ...xCounts(handle) }
     }
     if (!name && handle) name = labels.find(t => !t.startsWith('@') && !generic.test(t)) || ''
   }
@@ -98,10 +65,13 @@ function readAccount(site, host, path, sidebar = false) {
     const user = self?.getAttribute('href')?.match(/^\/([a-zA-Z0-9._]{1,30})\/?$/)?.[1]
     if (user) handle = '@' + user
   }
-  const alt = picture?.alt?.trim().replace(/(?:['’]s profile picture|的头像)$/i, '') || ''
+  const alt = picture?.alt?.trim().replace(/(?:['’]s profile picture|的头像)$/i, '').trim() || ''
   if (!name && alt && !generic.test(alt) && !/profile picture|avatar|https?:/i.test(alt)) name = alt
   if (generic.test(name)) name = ''
   if (!name && handle) name = handle.slice(1)
+
+  // The platform directory only displays identities. Do not inspect notification controls here.
+  if (identityOnly) return name ? { name, handle, avatar: thumbnail() } : null
 
   // Count only explicit inbox badges, never infer zero from a missing node.
   const inbox = nav(controls.inbox)

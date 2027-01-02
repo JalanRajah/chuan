@@ -115,6 +115,35 @@ class BrowserEngineTest {
         webViewClient.onPageFinished(this, address)
     }
 
+    @Test fun selectingASavedBackgroundProfileDoesNotLoadItOrReplaceTheReadingPage() {
+        tabs.show(ig)
+        commit()
+        val first = tabs.saveCurrent(ig, "One").active
+        tabs.cover(true)
+        tabs.switchAccount(ig, null)
+        tabs.cover(false)
+        val oldPage = commit()
+        val second = tabs.saveCurrent(ig, "Two").active
+        tabs.show(x)
+        val visible = commit()
+        val current = tabs.saveCurrent(x, "X").active
+        val profiles = views.accounts
+        val before = loads
+        assertTrue(runCatching { tabs.selectSavedAccount(ig, first) }.isFailure)
+        tabs.cover(true)
+        assertTrue(runCatching { tabs.selectSavedAccount(ig, current) }.isFailure)
+        assertEquals(second, profiles.snapshot(ig).active)
+        tabs.selectSavedAccount(ig, first)
+        assertNull(oldPage.parent)
+        assertEquals(first, profiles.snapshot(ig).active)
+        assertEquals(current, profiles.snapshot(x).active)
+        assertEquals(before, loads)
+        tabs.cover(false)
+        assertSame(visible, active())
+        tabs.show(ig)
+        assertEquals(first, bound[commit()])
+    }
+
     private fun nextAccount() {
         tabs.cover(true)
         tabs.switchAccount(x, null)
@@ -143,6 +172,31 @@ class BrowserEngineTest {
     }
 
     @After fun close() = tabs.destroy()
+
+    @Test fun viewingPlatformAccountsDoesNotLoadAnotherPageOrAlterProfiles() {
+        tabs.show(x)
+        val visible = commit()
+        tabs.saveCurrent(x, "X account")
+        views.accounts.save(ig, "IG account")
+        val settings = activity.getSharedPreferences("engine", Context.MODE_PRIVATE)
+        val original = settings.all.toMap()
+        val pageLoads = loads
+        val directory = mutableMapOf<Network, AccountList>()
+        tabs.cover(true)
+        val stop = tabs.observePlatformAccounts(Network.entries) { site, list -> directory[site] = list }
+        assertEquals(setOf(ig, x, Network.DOUYIN, Network.XIAOHONGSHU), directory.keys)
+        assertEquals("IG account", directory.getValue(ig).saved.single().nickname)
+        assertEquals("X account", directory.getValue(x).saved.single().nickname)
+        assertTrue(directory.getValue(Network.DOUYIN).saved.isEmpty())
+        assertTrue(directory.getValue(Network.XIAOHONGSHU).saved.isEmpty())
+        stop()
+        directory.clear()
+        advance(1)
+        assertTrue(directory.isEmpty())
+        assertEquals(original, settings.all)
+        assertEquals(pageLoads, loads)
+        assertSame(visible, active())
+    }
 
     @Test fun newAccountReleasesAnUnusableSpareBeforeCreatingItsReplacement() {
         listOf(ig, Network.DOUYIN, Network.XIAOHONGSHU, x).forEach { tabs.show(it); commit() }

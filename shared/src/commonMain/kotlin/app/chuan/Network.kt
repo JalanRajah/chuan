@@ -1,6 +1,6 @@
 package app.chuan
 
-/** Declaration order is the tab order and the first entry is the cold-start destination. */
+/** Declaration order supplies the initial shortcuts and the default start page. */
 enum class Network(val id: String, val title: String, val domain: String, val home: String, vararg aliases: String) {
     INSTAGRAM("ig", "Instagram", "instagram.com", "https://www.instagram.com/reels/", "m.instagram.com"),
     X("x", "X", "x.com", "https://x.com/home", "mobile.x.com"),

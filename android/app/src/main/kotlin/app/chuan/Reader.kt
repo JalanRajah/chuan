@@ -80,12 +80,13 @@ internal class ReaderScripts(private val assets: AssetManager) {
         }
     }
 
-    fun readAccount(view: WebView, network: Network, sidebar: Boolean, receive: (String?) -> Unit) {
+    fun readAccount(view: WebView, network: Network, identityOnly: Boolean,
+                    receive: (String?) -> Unit) {
         val url = network.site(view.url.orEmpty()) ?: return
         if (network.readerLayout(url.encodedPath) == null) return
         val host = JSONObject.quote(url.host)
         val path = JSONObject.quote(url.encodedPath)
-        view.evaluateJavascript("($account)('${network.id}',$host,$path,$sidebar)", receive)
+        view.evaluateJavascript("($account)('${network.id}',$host,$path,$identityOnly)", receive)
     }
 
     /** Return a commit-time fallback only on WebViews without document-start support. */

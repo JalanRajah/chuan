@@ -1,3 +1,5 @@
 <resources>
     <string name="account_preview_title">离线预览 · %1$s</string>
+    <string name="preview_browser_missing">请先安装或启用浏览器，再重新登录</string>
+    <string name="preview_login_blocked">系统未允许打开登录页，请检查浏览器设置</string>
 </resources>

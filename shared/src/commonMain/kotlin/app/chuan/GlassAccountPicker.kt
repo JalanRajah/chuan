@@ -70,10 +70,11 @@ internal fun BoxWithConstraintsScope.GlassAccountPicker(
     }
     val picker = open ?: retained ?: return
     val choices = picker.choices ?: return
-    val count = controller.platforms.size
-    val index = controller.platforms.indexOf(picker.network)
+    val pinned = controller.dockPlatforms
+    val count = pinned.size
+    val index = pinned.indexOf(picker.network)
     val slot = if (LocalLayoutDirection.current == LayoutDirection.Rtl) count - 1 - index else index
-    val anchor = maxWidth / 2 + tabWidth * (slot - (count - 1) / 2f)
+    val anchor = if (index < 0) maxWidth / 2 else maxWidth / 2 + tabWidth * (slot - (count - 1) / 2f)
     val inset = minOf(14.dp, maxWidth / 4)
     // Match the four-tab dock at normal font size, with room for larger text.
     val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
@@ -81,14 +82,10 @@ internal fun BoxWithConstraintsScope.GlassAccountPicker(
     val left = (anchor - width / 2).coerceIn(inset, (maxWidth - width - inset).coerceAtLeast(inset))
     val pivot = ((anchor - left) / width).coerceIn(.08f, .92f)
     val gap = 9.dp
-    val above = maxHeight - bottom - GlassBarHeight
-    // The dock is draggable. Flip only when there isn't space above it.
-    val rows = choices.saved.size.coerceAtMost(maxSavedRows)
+    // The fixed dock leaves all usable space above it.
+    val dockTop = bottom + GlassBarHeight
     val heightLimit = rowHeight * (maxSavedRows + 1) + pickerPadding * 2 + dividerSpace
-    val needed = rowHeight * (rows + 1) + pickerPadding * 2 + if (rows > 0) dividerSpace else 0.dp
-    val up = above >= needed + gap + 8.dp || above >= bottom
-    val available = ((if (up) above else bottom) - gap - 8.dp).coerceAtLeast(0.dp)
-    val y = if (up) -(bottom + GlassBarHeight + gap) else maxHeight - bottom + gap
+    val available = (maxHeight - dockTop - gap - 8.dp).coerceAtLeast(0.dp)
     val focus = remember { FocusRequester() }
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(21.dp)
@@ -108,8 +105,8 @@ internal fun BoxWithConstraintsScope.GlassAccountPicker(
         onClickLabel = "关闭账号列表", onClick = controller::dismiss
     ).drawBehind { drawRect(Color.Black.copy(.07f * progress.value.coerceIn(0f, 1f))) })
     // A short bridge joins the two surfaces only while they separate.
-    Canvas(Modifier.align(if (up) Alignment.BottomCenter else Alignment.TopCenter)
-        .absoluteOffset(x = anchor - maxWidth / 2, y = if (up) y + gap + 5.dp else y - gap - 5.dp)
+    Canvas(Modifier.align(Alignment.BottomCenter)
+        .absoluteOffset(x = anchor - maxWidth / 2, y = 5.dp - dockTop)
         .size(50.dp, gap + 10.dp)) {
         val phase = progress.value.coerceIn(0f, 1f)
         if (phase <= 0f || phase >= .72f) return@Canvas
@@ -126,13 +123,13 @@ internal fun BoxWithConstraintsScope.GlassAccountPicker(
         }, colors.surface.copy(.58f * (1f - neck)))
     }
     Column(
-        Modifier.align(if (up) Alignment.BottomCenter else Alignment.TopCenter)
-            .absoluteOffset(x = left + width / 2 - maxWidth / 2, y = y)
+        Modifier.align(Alignment.BottomCenter)
+            .absoluteOffset(x = left + width / 2 - maxWidth / 2, y = -dockTop - gap)
             .width(width).heightIn(max = minOf(heightLimit, available))
             .graphicsLayer {
                 val t = progress.value
-                transformOrigin = TransformOrigin(pivot, if (up) 1f else 0f)
-                translationY = (if (up) 1 else -1) * (1f - t) * 32.dp.toPx()
+                transformOrigin = TransformOrigin(pivot, 1f)
+                translationY = (1f - t) * 32.dp.toPx()
                 scaleX = .18f + .82f * t
                 scaleY = .05f + .95f * t
                 alpha = (t * 3f).coerceIn(0f, 1f)
@@ -154,14 +151,14 @@ internal fun BoxWithConstraintsScope.GlassAccountPicker(
             choices.saved.forEachIndexed { i, account ->
                 key(account.id) {
                     val active = account.id == choices.active
-                    val order = if (up) choices.saved.lastIndex - i else i
+                    val order = choices.saved.lastIndex - i
                     var row by remember { mutableStateOf<LayoutCoordinates?>(null) }
                     AccountRow(account, i, active, Modifier.graphicsLayer {
                         val t = (progress.value * 1.9f - .19f - minOf(order, 7) * .05f).coerceIn(0f, 1f)
                         alpha = t
-                        translationY = (if (up) 1 else -1) * (1 - t) * 10.dp.toPx()
+                        translationY = (1 - t) * 10.dp.toPx()
                     }.onGloballyPositioned { row = it }) {
-                        // Measure before dismissing: the dock can move, flip the card or scroll its rows.
+                        // Capture the scrolled row's centre before dismissing.
                         val center = row?.takeIf { it.isAttached }?.boundsInRoot()?.center
                         if (controller.chooseAccount(account.id) && center != null) onSwitched(center)
                     }
@@ -193,7 +190,7 @@ internal fun BoxWithConstraintsScope.GlassAccountPicker(
     LaunchedEffect(picker) { focus.requestFocus() }
 }
 
-private val avatarTints = listOf(
+internal val avatarTints = listOf(
     listOf(0xFFD142CE, 0xFFE971CA, 0xFFFFBF62),
     listOf(0xFF2854D7, 0xFF4BA2ED, 0xFF91E9EF),
     listOf(0xFF18948B, 0xFF4FCDAB, 0xFFD3EE86),

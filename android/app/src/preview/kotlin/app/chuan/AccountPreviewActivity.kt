@@ -13,12 +13,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 
-/** A separate, offline demonstration of the production dock. No real profiles or websites. */
+/** The separate Compose demo delegates sign-in to the browser, just like the bundled preview. */
 class AccountPreviewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val browser = BrowserController(ExampleSessions(), null, lifecycleScope, {})
+        val browser = BrowserController(
+            ExampleSessions(::openPreviewLogin), null, lifecycleScope, {}, settings = loadAppSettings()
+        )
         browser.start()
         setContentView(ComposeView(this).apply {
             setContent {
@@ -43,25 +45,28 @@ class AccountPreviewActivity : ComponentActivity() {
     }
 }
 
-private class ExampleSessions : WebSession, AccountSessions {
+private class ExampleSessions(private val signIn: (Network) -> Unit) : WebSession, AccountSessions {
     private val lists = Network.entries.associateWith { site ->
         val samples = listOf(
             LocalAccount("adam", "Adam Marsh", "@adam.marsh", 3),
             LocalAccount("priya", "Priya Raman", "@priya", 0),
             LocalAccount("nora", "Nora Wilder", "@nora.wilder", 12),
             LocalAccount("marco", "Marco Bellini", "@marco", 108)
-        ).drop(site.ordinal)
+        ).drop(site.ordinal.coerceAtMost(2))
         AccountList(if (site == Network.INSTAGRAM) "nora" else samples.first().id, samples)
     }.toMutableMap()
 
-    override fun readAccounts(network: Network, update: (AccountList) -> Unit) = update(lists.getValue(network))
-    override fun saveCurrent(network: Network, nickname: String): AccountList {
-        val state = lists.getValue(network)
-        return state.copy(saved = state.saved + LocalAccount(state.active, nickname)).also { lists[network] = it }
+    override fun observePlatformAccounts(networks: List<Network>, update: (Network, AccountList) -> Unit): () -> Unit {
+        networks.forEach { update(it, lists.getValue(it)) }
+        return {}
     }
+
+    override fun readAccounts(network: Network, update: (AccountList) -> Unit) = update(lists.getValue(network))
+    override fun saveCurrent(network: Network, nickname: String) = lists.getValue(network)
+
     override fun switchAccount(network: Network, id: String?) {
-        val state = lists.getValue(network)
-        lists[network] = state.copy(active = id ?: "demo-" + state.saved.size)
+        if (id == null) return signIn(network)
+        lists[network] = lists.getValue(network).copy(active = id)
     }
     override fun show(network: Network, post: PostLink?) = Unit
     override fun cover(covered: Boolean) = Unit

@@ -40,6 +40,30 @@ class BrowserTest {
     private val shelf = FakeLibrary()
     private val post = PostLink.parse("https://x.com/name/status/0746464564")!!
 
+    @Test fun shortcutsNeverSelectSitesOrReplaceTheStartPageCatalogue() = runTest {
+        val writes = mutableListOf<List<String>>()
+        val settings = AppSettings(startPage = x, persistDockOrder = { writes += it })
+        val browser = BrowserController(web, null, this, { fail(it) }, settings = settings)
+        browser.start()
+        val initial = browser.dockOrder
+        val reordered = placeShortcut(initial, "x", 3)
+        assertEquals(listOf("ig", "xhs", "dy", "x"), reordered)
+        assertEquals(listOf("ig", "x", "xhs", "dy"), initial)
+        settings.updateDockOrder(reordered)
+        settings.updateDockOrder(reordered + "x")
+        assertEquals(listOf(reordered), writes)
+        settings.updateDockOrder(listOf("sample-Bluesky", "dy", "unknown", "ig"))
+        assertEquals(listOf(Network.DOUYIN, ig), browser.dockPlatforms)
+        settings.updateDockOrder(emptyList())
+        assertTrue(browser.dockPlatforms.isEmpty())
+        assertEquals(Network.entries.toList(), browser.platforms)
+        assertEquals(x, browser.startPage)
+        assertEquals(x, browser.page.network)
+        assertEquals(listOf(x), web.visits.map { it.first })
+        assertTrue(web.commands.isEmpty())
+        assertEquals(initial, savedShortcuts(listOf("retired"), initial))
+    }
+
     @Test fun earlySelectionWinsOverDeferredStartupWithoutLoadingAnExtraSite() = runTest {
         val browser = BrowserController(web, null, this, { fail(it) })
         browser.select(x)
@@ -49,6 +73,62 @@ class BrowserTest {
         assertTrue(web.commands.isEmpty())
         browser.select(x)
         assertEquals(listOf(Navigation.HOME), web.commands)
+    }
+
+    @Test fun startPageChoiceDoesNotNavigateOrChangeTheOrderAndFirstFrameMatchesTheFirstVisit() = runTest {
+        val writes = mutableListOf<Network>()
+        val settings = AppSettings(persistStartPage = { writes += it })
+        val browser = BrowserController(web, null, this, { fail(it) }, settings = settings)
+        browser.start()
+        assertEquals(ig, browser.startPage)
+        browser.openSettings()
+        val sheet = assertIs<Panel.Settings>(browser.panel)
+        browser.openStartPagePicker()
+        assertEquals(SettingsSection.START_PAGE, sheet.section)
+        assertTrue(browser.back())
+        assertEquals(SettingsSection.ROOT, sheet.section)
+        browser.selectStartPage(x)
+        assertTrue(writes.isEmpty())
+        for (site in Network.entries.reversed()) {
+            browser.openStartPagePicker()
+            browser.selectStartPage(site)
+            assertSame(sheet, browser.panel)
+            assertEquals(SettingsSection.ROOT, sheet.section)
+            assertEquals(site, browser.startPage)
+            assertEquals(ig, browser.page.network)
+            assertEquals(Network.entries.toList(), browser.platforms)
+            browser.openStartPagePicker()
+            browser.selectStartPage(site)
+            val next = FakeSession()
+            val relaunched = BrowserController(next, null, this, { fail(it) }, settings = settings)
+            assertEquals(site, relaunched.page.network)
+            assertTrue(next.visits.isEmpty())
+            relaunched.start()
+            relaunched.start()
+            assertEquals(listOf<Pair<Network, PostLink?>>(site to null), next.visits)
+        }
+        assertEquals(Network.entries.reversed(), writes)
+        assertEquals(listOf(ig), web.visits.map { it.first })
+        assertEquals(listOf(true), web.coverChanges)
+        assertTrue(web.commands.isEmpty())
+    }
+
+    @Test fun unavailableAndReorderedStartPagesFollowTheEnabledListWithoutErasingThePreference() = runTest {
+        val settings = AppSettings(startPage = ig, persistStartPage = { fail("Unexpected write") })
+        val browser = BrowserController(web, null, this, { fail(it) }, listOf(x, Network.DOUYIN), settings)
+        assertEquals(x, browser.page.network)
+        browser.start()
+        assertEquals(listOf(x), web.visits.map { it.first })
+        browser.openSettings()
+        browser.openStartPagePicker()
+        browser.selectStartPage(ig)
+        assertEquals(SettingsSection.START_PAGE, assertIs<Panel.Settings>(browser.panel).section)
+        assertEquals(ig, settings.startPage)
+        val restored = BrowserController(web, null, this, { fail(it) }, listOf(x, ig), settings)
+        assertEquals(ig, restored.page.network)
+        restored.select(x)
+        restored.start()
+        assertEquals(listOf(x, x), web.visits.map { it.first })
     }
 
     @Test fun closingAndReopeningThePickerIgnoresAnEarlierAvatarUpdate() = runTest {
@@ -68,6 +148,71 @@ class BrowserTest {
         reads.last()(current)
         reads.first()(AccountList("old", listOf(LocalAccount("old", "Instagram"))))
         assertEquals(current, (browser.panel as Panel.Accounts).choices)
+    }
+
+    @Test fun bothSwitchersRejectStaleRowsAndKeepSelectionOnFailure() = runTest {
+        val updates = mutableListOf<(Network, AccountList) -> Unit>()
+        val switches = mutableListOf<Pair<Network, String?>>()
+        val messages = mutableListOf<String>()
+        val choices = AccountList("a", listOf(LocalAccount("a", "First"), LocalAccount("b", "Second")))
+        var reject = true
+        val session = object : WebSession by web, AccountSessions {
+            override fun observePlatformAccounts(networks: List<Network>, update: (Network, AccountList) -> Unit): () -> Unit {
+                updates += update
+                networks.forEach { update(it, choices) }
+                return {}
+            }
+            override fun readAccounts(network: Network, update: (AccountList) -> Unit) = fail("Unexpected badge read")
+            override fun saveCurrent(network: Network, nickname: String): AccountList = fail("Unexpected save")
+            override fun switchAccount(network: Network, id: String?) {
+                check(!reject)
+                switches += network to id
+            }
+        }
+        val browser = BrowserController(session, null, this, { messages += it })
+        browser.start()
+        browser.receive(PageState(ig, loginVisible = true))
+        browser.tapPlatform(ig)
+        val menu = assertIs<Panel.Actions>(browser.panel)
+        browser.openActionAccounts()
+        browser.observePlatformAccounts()
+        browser.dismiss()
+        browser.openActionAccounts()
+        browser.observePlatformAccounts()
+        updates.first()(ig, AccountList("old", emptyList()))
+        updates.last()(x, AccountList("foreign", emptyList()))
+        browser.selectSavedAccount(x, "b")
+        browser.selectSavedAccount(ig, "unknown")
+        assertSame(choices, menu.picker?.choices)
+        assertTrue(messages.isEmpty())
+        browser.selectSavedAccount(ig, "b")
+        assertEquals(1, messages.size)
+        assertSame(choices, menu.picker?.choices)
+        assertSame(menu, browser.panel)
+        assertTrue(switches.isEmpty())
+        browser.selectSavedAccount(ig, "a")
+        assertNull(browser.panel)
+        assertTrue(switches.isEmpty())
+        browser.receive(PageState(ig))
+        browser.openSettings()
+        browser.openPlatformManagement()
+        browser.observePlatformAccounts()
+        val settings = assertIs<Panel.Settings>(browser.panel)
+        settings.expandedPlatform = x
+        browser.selectSavedAccount(ig, "b")
+        browser.selectSavedAccount(x, "b")
+        assertEquals(2, messages.size)
+        assertEquals(x, settings.expandedPlatform)
+        assertEquals("a", settings.directory[x]?.active)
+        reject = false
+        browser.selectSavedAccount(x, "b")
+        updates.last()(x, choices)
+        assertNull(settings.expandedPlatform)
+        assertEquals("b", settings.directory[x]?.active)
+        assertEquals("a", settings.directory[ig]?.active)
+        assertEquals(listOf<Pair<Network, String?>>(x to "b"), switches)
+        assertEquals(listOf(ig), web.visits.map { it.first })
+        assertTrue(web.commands.isEmpty())
     }
 
     @Test fun onlyAnAcceptedSwitchToAnotherSavedAccountStartsTheWave() = runTest {
@@ -102,13 +247,13 @@ class BrowserTest {
         assertEquals(listOf(null, "b"), changes)
     }
 
-    @Test fun sidebarCoversOnceAndConsumesBackBeforePageHistory() = runTest {
+    @Test fun settingsCoverOnceAndConsumesBackBeforePageHistory() = runTest {
         val browser = BrowserController(web, null, this, { fail(it) })
         browser.start()
         web.history = 1
-        browser.openSidebar()
-        browser.openSidebar()
-        assertIs<Panel.Sidebar>(browser.panel)
+        browser.openSettings()
+        browser.openSettings()
+        assertIs<Panel.Settings>(browser.panel)
         browser.select(x)
         assertEquals(ig, browser.page.network)
         assertTrue(browser.back())
@@ -120,7 +265,84 @@ class BrowserTest {
         assertTrue(web.commands.isEmpty())
     }
 
-    @Test fun xSidebarOpensOnlyItsOwnAccountsWithoutReleasingThePageInBetween() = runTest {
+    @Test fun allSitesReachSettingsDirectlyAndKeepTheSameReaderUntilClose() = runTest {
+        val browser = BrowserController(web, null, this, { fail(it) })
+        browser.start()
+        web.history = 2
+        browser.openPlatformManagement()
+        assertNull(browser.panel)
+        for ((index, site) in Network.entries.withIndex()) {
+            if (index > 0) browser.select(site)
+            val reading = browser.page
+            browser.openSettings()
+            val sheet = assertIs<Panel.Settings>(browser.panel)
+            assertEquals(SettingsSection.ROOT, sheet.section)
+            browser.openPlatformManagement()
+            browser.openSettings()
+            assertEquals(SettingsSection.PLATFORMS, sheet.section)
+            assertTrue(browser.back())
+            assertSame(sheet, browser.panel)
+            assertEquals(SettingsSection.ROOT, sheet.section)
+            assertTrue(web.coverChanges.last())
+            browser.select(if (site == ig) x else ig)
+            assertTrue(browser.back())
+            assertNull(browser.panel)
+            assertSame(reading, browser.page)
+        }
+        assertEquals(Network.entries.flatMap { listOf(true, false) }, web.coverChanges)
+        assertEquals(Network.entries.toList(), web.visits.map { it.first })
+        assertEquals(2, web.history)
+        assertTrue(web.commands.isEmpty())
+    }
+
+    @Test fun closingAWholeSheetRestoresPlaybackOnceAndReopensAtRoot() = runTest {
+        val browser = BrowserController(web, null, this, { fail(it) })
+        browser.start()
+        browser.dismissSettings()
+        browser.openSettings()
+        browser.openPlatformManagement()
+        val first = assertIs<Panel.Settings>(browser.panel)
+        first.platformSearchActive = true
+        browser.dismissSettings()
+        browser.dismissSettings()
+        assertNull(browser.panel)
+        browser.openSettings()
+        val next = assertIs<Panel.Settings>(browser.panel)
+        assertNotSame(first, next)
+        assertEquals(SettingsSection.ROOT, next.section)
+        assertFalse(next.platformSearchActive)
+        browser.dismissSettings()
+        assertEquals(listOf(true, false, true, false), web.coverChanges)
+        assertEquals(listOf(ig), web.visits.map { it.first })
+    }
+
+    @Test fun loginAndOtherPanelsPreventSettingsFromStealingFocus() = runTest {
+        val browser = BrowserController(web, shelf, this, { fail(it) })
+        browser.start()
+        browser.receive(PageState(ig, loginVisible = true))
+        browser.openSettings()
+        assertNull(browser.panel)
+        assertTrue(web.coverChanges.isEmpty())
+        browser.receive(PageState(ig))
+        browser.display(Panel.About)
+        browser.openSettings()
+        browser.dismissSettings()
+        assertSame(Panel.About, browser.panel)
+        assertEquals(listOf(true), web.coverChanges)
+    }
+
+    @Test fun reorderingDockIconsDoesNotRewriteTheStartPage() {
+        val writes = mutableListOf<List<String>>()
+        val settings = AppSettings(startPage = ig, persistStartPage = { fail("Unexpected write") },
+            persistDockOrder = { writes += it })
+        val order = listOf(x.id, ig.id)
+        settings.updateDockOrder(order)
+        settings.updateDockOrder(order)
+        assertEquals(listOf(order), writes)
+        assertEquals(ig, settings.startPage)
+    }
+
+    @Test fun openingSettingsOnXDoesNotReadOrSwitchAccounts() = runTest {
         val calls = mutableListOf<Network>()
         val session = object : WebSession by web, AccountSessions {
             override fun readAccounts(network: Network, update: (AccountList) -> Unit) {
@@ -135,16 +357,17 @@ class BrowserTest {
         }
         val browser = BrowserController(session, null, this, { fail(it) })
         browser.start()
-        browser.openSidebar()
-        assertNull(assertIs<Panel.Sidebar>(browser.panel).accountNetwork)
-        browser.openAccounts()
-        assertIs<Panel.Sidebar>(browser.panel)
-        browser.dismiss()
         browser.select(x)
-        web.coverChanges.clear()
-        browser.openSidebar()
-        assertEquals(x, assertIs<Panel.Sidebar>(browser.panel).accountNetwork)
+        browser.openSettings()
+        browser.openAccounts()
+        assertIs<Panel.Settings>(browser.panel)
         assertTrue(calls.isEmpty())
+        browser.openPlatformManagement()
+        browser.openAccounts()
+        assertTrue(calls.isEmpty())
+        browser.dismissSettings()
+        assertEquals(listOf(true, false), web.coverChanges)
+        web.coverChanges.clear()
         browser.openAccounts()
         browser.openAccounts()
         assertEquals(listOf(x), calls)

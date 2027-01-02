@@ -1,6 +1,8 @@
 package app.chuan
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
@@ -49,26 +51,29 @@ data class AccountList(val active: String, val saved: List<LocalAccount>) {
     val currentSaved get() = saved.any { it.id == active }
 }
 
-/** One live drawer snapshot. Preserve the site's formatting, including abbreviated counts. */
-data class SidebarProfile(
-    val avatar: ImageBitmap? = null,
-    val following: String? = null,
-    val followers: String? = null
-)
-
 /** Local WebView profiles only. A null destination opens a separate sign-in session. */
 interface AccountSessions {
-    /** Opening a drawer must not register a session or load other accounts. */
-    fun readSidebarProfile(network: Network, update: (SidebarProfile) -> Unit) = Unit
+    /** Observing identities never signs in, creates a profile or changes the selection. */
+    fun observePlatformAccounts(networks: List<Network>, update: (Network, AccountList) -> Unit): () -> Unit = {}
     fun readAccounts(network: Network, update: (AccountList) -> Unit)
     fun saveCurrent(network: Network, nickname: String): AccountList
     fun switchAccount(network: Network, id: String?)
+    /** Only an explicit choice in the directory may change a background platform's profile. */
+    fun selectSavedAccount(network: Network, id: String) = switchAccount(network, id)
 }
 
+internal enum class SettingsSection { ROOT, START_PAGE, PLATFORMS }
+
 sealed interface Panel {
-    class Sidebar(val accountNetwork: Network?) : Panel {
-        var profile by mutableStateOf(SidebarProfile())
-            internal set
+    class Settings : Panel {
+        internal var section by mutableStateOf(SettingsSection.ROOT)
+        internal var platformSearchActive by mutableStateOf(false)
+        internal var expandedPlatform by mutableStateOf<Network?>(null)
+        internal val directory = mutableStateMapOf<Network, AccountList>()
+        internal var revision by mutableIntStateOf(0)
+    }
+    class Actions internal constructor(val network: Network) : Panel {
+        internal var picker by mutableStateOf<Accounts?>(null)
     }
     class Accounts(val network: Network) : Panel {
         var choices by mutableStateOf<AccountList?>(null)
@@ -89,13 +94,20 @@ class BrowserController(
     private val store: BookmarkStore?,
     private val scope: CoroutineScope,
     private val message: (String) -> Unit,
-    networks: List<Network> = Network.entries
+    networks: List<Network> = Network.entries,
+    val settings: AppSettings = AppSettings()
 ) {
     // The reader runs without a local library or any of the full browser's tools.
     val readingOnly = store == null
     val supportsAccounts = readingOnly && web is AccountSessions
     val platforms = networks.toList().also { require(it.isNotEmpty() && it.distinct() == it) }
-    var page by mutableStateOf(PageState(platforms.first()))
+    private val byId = platforms.associateBy { it.id }
+    // Shortcuts never change the active WebView, its accounts or the start page catalogue.
+    val dockOrder get() = savedShortcuts(settings.dockOrder, byId.keys.toList())
+    val dockPlatforms get() = dockOrder.mapNotNull(byId::get)
+    val startPage: Network get() = settings.startPage?.takeIf { it in platforms } ?: platforms.first()
+    // Resolve before the first Compose frame so the highlighted tab and the only initial request agree.
+    var page by mutableStateOf(PageState(startPage))
         private set
     val layout get() = if (readingOnly && page.error == null) page.layout else PageLayout.SAFE
     val edgeToEdge get() = layout == PageLayout.VIDEO
@@ -112,7 +124,7 @@ class BrowserController(
     fun start() {
         if (started) return
         started = true
-        show(platforms.first())
+        show(page.network)
         val library = store ?: return
         scope.launch {
             try {
@@ -147,6 +159,16 @@ class BrowserController(
         if (network == page.network) navigate(Navigation.HOME) else show(network)
     }
 
+    internal fun tapPlatform(network: Network) {
+        if (!supportsAccounts || network != page.network || !started) {
+            select(network)
+            return
+        }
+        if (panel != null || busy) return
+        panel = Panel.Actions(network)
+        web.cover(true)
+    }
+
     fun navigate(action: Navigation) {
         if (readingOnly && action == Navigation.OPEN_EXTERNAL) return
         display(null)
@@ -154,35 +176,104 @@ class BrowserController(
     }
 
     fun display(next: Panel?) {
-        if (busy || next is Panel.Accounts || next is Panel.Sidebar || (readingOnly && next != null)) return
+        if (busy || next is Panel.Accounts || next is Panel.Actions || next is Panel.Settings || (readingOnly && next != null)) return
         if ((panel == null) != (next == null)) web.cover(next != null)
         panel = next
     }
 
-    fun openSidebar() {
+    fun openSettings() {
         if (panel != null || busy || page.loginVisible) return
-        val site = page.network.takeIf { it == Network.X && supportsAccounts }
-        val drawer = Panel.Sidebar(site)
-        panel = drawer
+        panel = Panel.Settings()
         web.cover(true)
-        if (site == null) return
-        try {
-            (web as AccountSessions).readSidebarProfile(site) {
-                if (panel === drawer && page.network == site) drawer.profile = it
+    }
+
+    // A pull or a scrim tap dismisses the entire sheet. Back pops one page at a time.
+    fun dismissSettings() {
+        if (panel is Panel.Settings) display(null)
+    }
+
+    fun openStartPagePicker() {
+        val sheet = panel as? Panel.Settings ?: return
+        if (sheet.section == SettingsSection.ROOT) sheet.section = SettingsSection.START_PAGE
+    }
+
+    fun selectStartPage(network: Network) {
+        val sheet = panel as? Panel.Settings ?: return
+        if (sheet.section != SettingsSection.START_PAGE || network !in platforms) return
+        settings.chooseStartPage(network)
+        sheet.section = SettingsSection.ROOT
+    }
+
+    fun openPlatformManagement() {
+        val sheet = panel as? Panel.Settings ?: return
+        if (sheet.section == SettingsSection.ROOT) sheet.section = SettingsSection.PLATFORMS
+    }
+
+    internal fun openActionAccounts() {
+        val menu = panel as? Panel.Actions ?: return
+        if (menu.picker == null && menu.network == page.network) menu.picker = Panel.Accounts(menu.network)
+    }
+
+    /** Both entry points use the same identity-only snapshots. The quick menu requests one site. */
+    internal fun observePlatformAccounts(): () -> Unit {
+        if (!supportsAccounts) return {}
+        val source = panel
+        val sheet = source as? Panel.Settings
+        val picker = (source as? Panel.Actions)?.picker
+        if (picker == null && sheet?.section != SettingsSection.PLATFORMS) return {}
+        val sites = if (picker == null) platforms else listOf(picker.network)
+        val revision = sheet?.revision
+        return try {
+            val stop = (web as AccountSessions).observePlatformAccounts(sites) { site, group ->
+                if (panel === source && site in sites) {
+                    if (source is Panel.Actions && source.picker === picker && site == page.network) {
+                        picker?.choices = group
+                    } else if (sheet?.section == SettingsSection.PLATFORMS && revision == sheet.revision) {
+                        sheet.directory[site] = group
+                    }
+                }
             }
+            // Some system WebViews do not provide a local profile directory.
+            if (picker != null && picker.choices == null) picker.choices = AccountList("", emptyList())
+            stop
         } catch (_: Exception) {
-            // Missing profile details never block the account manager.
+            if (source is Panel.Actions) source.picker = null
+            message("无法读取本机账号")
+            return {}
         }
     }
 
+    /** A selector accepts only rows of its own currently displayed platform. */
+    internal fun selectSavedAccount(site: Network, id: String) {
+        val source = panel
+        val group = when (source) {
+            is Panel.Actions -> if (source.network == site && page.network == site) source.picker?.choices else null
+            is Panel.Settings -> if (source.section == SettingsSection.PLATFORMS && source.expandedPlatform == site)
+                source.directory[site] else null
+            else -> null
+        } ?: return
+        if (!supportsAccounts || site !in platforms || id.isBlank() || group.saved.none { it.id == id }) return
+        if (id != group.active) {
+            try {
+                (web as AccountSessions).selectSavedAccount(site, id)
+            } catch (_: Exception) {
+                message("无法切换账号，请稍后重试")
+                return
+            }
+            if (source is Panel.Settings) {
+                // Invalidate any pending avatar/identity read from before this switch.
+                source.revision++
+                source.directory[site] = group.copy(active = id)
+            }
+        }
+        if (source is Panel.Settings) source.expandedPlatform = null else display(null)
+    }
+
     fun openAccounts() {
-        if (!supportsAccounts) return
-        val previous = panel
-        if (previous != null && (previous as? Panel.Sidebar)?.accountNetwork != page.network) return
+        if (!supportsAccounts || panel != null) return
         val picker = Panel.Accounts(page.network)
         panel = picker
-        // Hand off the existing cover without restarting playback between surfaces.
-        if (previous == null) web.cover(true)
+        web.cover(true)
         try {
             (web as AccountSessions).readAccounts(picker.network) {
                 if (panel === picker && !picker.naming) picker.choices = it
@@ -226,7 +317,23 @@ class BrowserController(
     }
 
     fun dismiss() {
-        if ((panel as? Panel.Editor)?.fromShelf == true) display(Panel.Saved) else display(null)
+        val current = panel
+        when {
+            current is Panel.Actions && current.picker != null -> current.picker = null
+            current is Panel.Settings -> when (current.section) {
+                SettingsSection.START_PAGE -> current.section = SettingsSection.ROOT
+                SettingsSection.PLATFORMS -> {
+                    when {
+                        current.expandedPlatform != null -> current.expandedPlatform = null
+                        current.platformSearchActive -> current.platformSearchActive = false
+                        else -> current.section = SettingsSection.ROOT
+                    }
+                }
+                SettingsSection.ROOT -> dismissSettings()
+            }
+            current is Panel.Editor && current.fromShelf -> display(Panel.Saved)
+            else -> display(null)
+        }
     }
 
     fun back(): Boolean {

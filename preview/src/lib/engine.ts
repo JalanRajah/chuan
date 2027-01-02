@@ -2387,6 +2387,8 @@ void main() {
 `
 
 function createEngine(): GlassEngine | null {
+  // PreviewActivity requests the normal CSS fallback on x86 Android emulators.
+  if (document.documentElement.hasAttribute('data-css-glass')) return null
   const glCanvas = document.createElement('canvas')
   const gl = glCanvas.getContext('webgl2', { failIfMajorPerformanceCaveat: true, alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false })
   if (!gl) return null

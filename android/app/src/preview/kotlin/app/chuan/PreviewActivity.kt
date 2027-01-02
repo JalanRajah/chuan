@@ -1,6 +1,7 @@
 package app.chuan
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
@@ -15,11 +16,19 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 
+// Some x86 emulators advertise WebGL 2 but fail in the host rendering the dock
+// and its popup. Request the kit's CSS glass only for those virtual devices.
+internal fun previewPageUrl(hardware: String, abi: String?): String {
+    val page = "https://appassets.androidplatform.net/assets/Chuan-Brand.html"
+    val emulator = hardware == "ranchu" || hardware == "goldfish"
+    return if (emulator && (abi == "x86_64" || abi == "x86")) "$page?glass=css" else page
+}
+
 /** The preview variant has no network permission, social sessions or JavaScript bridge. */
 class PreviewActivity : ComponentActivity() {
     private lateinit var viewer: WebView
     private var safeArea = Insets.NONE
-    private val previewUrl = "https://appassets.androidplatform.net/assets/Chuan-Brand.html"
+    private val previewUrl = previewPageUrl(Build.HARDWARE, Build.SUPPORTED_ABIS.firstOrNull())
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,13 +43,21 @@ class PreviewActivity : ComponentActivity() {
         viewer = WebView(this).apply {
             settings.apply {
                 javaScriptEnabled = true
+                domStorageEnabled = true // App preferences for the isolated, bundled preview.
                 mediaPlaybackRequiresUserGesture = false
                 allowFileAccess = false
                 allowContentAccess = false
                 blockNetworkLoads = true
             }
             webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    if (view === viewer && view.url == previewUrl) {
+                        previewLoginTarget(request)?.let { openPreviewLogin(it) }
+                    }
+                    // Keep the bundled picker in place, even if no browser is installed.
+                    return true
+                }
+
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
                     loader.shouldInterceptRequest(request.url)
 

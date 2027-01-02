@@ -42,8 +42,6 @@ internal class BrowserProfiles(private val prefs: SharedPreferences) {
     // in memory. If rollback also fails, block new bindings/writes even across Activity recreation.
     private companion object {
         val blocked = WeakHashMap<SharedPreferences, MutableSet<Network>>()
-        val xHandle = Regex("@[A-Za-z0-9_]{1,15}")
-        val xCount = Regex("""(?:[0-9]{1,12}|[0-9]{1,3}(?:[,. ][0-9]{3}){1,3}|[0-9]{1,4}(?:[.,][0-9]{1,2})?[KkMmBb万萬亿億])\+?""")
     }
 
     fun checkAvailable(site: Network) {
@@ -116,6 +114,25 @@ internal class BrowserProfiles(private val prefs: SharedPreferences) {
 
     fun list(site: Network) = AccountList(active(site), saved(site).map(::account))
 
+    /** Unlike list(), looking at the directory must never register an unvisited site. */
+    fun snapshot(site: Network): AccountList {
+        checkAvailable(site)
+        val prefix = "chuan-browser-" + site.id + "-"
+        val selected = prefs.getString(site.id, null)?.takeIf { it.startsWith(prefix) }.orEmpty()
+        val accounts = saved(site).filter { it.startsWith(prefix) }.map(::account)
+        return AccountList(selected, accounts)
+    }
+
+    /** Merge the visible navigation identity for this view only, preserving other local profiles. */
+    fun withVisibleAccount(list: AccountList, badge: Badge, cache: LruCache<String, ImageBitmap>): AccountList {
+        if (badge.name.isBlank() || list.active.isEmpty()) return list
+        val previous = list.saved.firstOrNull { it.id == list.active }
+        val same = badge.handle.isNotEmpty() && previous?.handle.equals(badge.handle, ignoreCase = true)
+        val photo = loadAvatar(badge.photo, cache) ?: previous?.avatar?.takeIf { same }
+        val current = LocalAccount(list.active, badge.name, badge.handle, avatar = photo)
+        return list.copy(saved = listOf(current) + list.saved.filterNot { it.id == current.id })
+    }
+
     /** Read-only worker step. Never create a profile or commit preferences here. */
     fun withAvatars(list: AccountList, cache: LruCache<String, ImageBitmap> = avatars) = list.copy(saved = list.saved.map { item ->
         if (item.avatar != null) return@map item
@@ -151,22 +168,6 @@ internal class BrowserProfiles(private val prefs: SharedPreferences) {
             info.optString("avatar").takeIf { loadAvatar(it, cache) != null },
             info.optInt("unread", -1).coerceIn(-1, 100)
         )
-    }
-
-    /** Read-only worker step. A site can change users without changing its WebView profile. */
-    fun sidebarProfile(id: String, raw: String?, cache: LruCache<String, ImageBitmap>): SidebarProfile? {
-        val info = navigationSnapshot(raw) ?: return null
-        val handle = info.optString("handle").takeIf(xHandle::matches)
-        val avatar = loadAvatar(info.optString("avatar"), cache) ?:
-            if (handle != null && handle.equals(prefs.getString("handle:$id", null), ignoreCase = true)) {
-                loadAvatar(prefs.getString("avatar:$id", null), cache)
-            } else null
-        // Counts belong only to the live page. Never borrow them from a saved login.
-        fun count(key: String) = info.optString(key).takeIf {
-            handle != null && it.length <= 16 && xCount.matches(it)
-        }
-        val profile = SidebarProfile(avatar, count("following"), count("followers"))
-        return profile.takeUnless { it.avatar == null && it.following == null && it.followers == null }
     }
 
     // Only explicitly opening account management refreshes the badge. No background logins.

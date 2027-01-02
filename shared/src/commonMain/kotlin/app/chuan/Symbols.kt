@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.PathParser
 
 @Composable
 internal fun PlatformIcon(network: Network, modifier: Modifier, selectedInk: Color? = null) {
@@ -120,8 +121,15 @@ internal fun PlatformIcon(network: Network, modifier: Modifier, selectedInk: Col
     }
 }
 
+private val settingsOutline by lazy {
+    PathParser().parsePathString(
+        "M10.5 2.3h3l.7 2.2 1.6.7 2.1-1.1 2 2-1.1 2.1.7 1.6 2.2.7v3l-2.2.7-.7 1.6 1.1 2.1-2 2-2.1-1.1-1.6.7" +
+            "-.7 2.2h-3l-.7-2.2-1.6-.7-2.1 1.1-2-2 1.1-2.1-.7-1.6-2.2-.7v-3l2.2-.7.7-1.6-1.1-2.1 2-2 2.1 1.1 1.6-.7Z"
+    ).toPath()
+}
+
 internal enum class Symbol {
-    BACK, FORWARD, RELOAD, BOOKMARK, SHELF, RESET, INFO, CLOSE, OPEN, ADD, LINK, MENU, PERSON, ACCOUNTS
+    BACK, FORWARD, RELOAD, BOOKMARK, SHELF, RESET, INFO, CLOSE, OPEN, ADD, LINK, PERSON, SETTINGS, HOME, CHOICES, CHECK
 }
 
 @Composable
@@ -133,28 +141,50 @@ internal fun Glyph(symbol: Symbol, modifier: Modifier, filled: Boolean = false) 
             fun line(x: Float, y: Float, endX: Float, endY: Float) =
                 drawLine(ink, Offset(x, y), Offset(endX, endY), pen.width, StrokeCap.Round)
             when (symbol) {
-                Symbol.PERSON, Symbol.ACCOUNTS -> {
-                    val x = if (symbol == Symbol.PERSON) 12f else 9f
-                    drawCircle(ink, 4f, Offset(x, 7f), style = pen)
+                Symbol.HOME -> drawPath(Path().apply {
+                    moveTo(3f, 10.5f)
+                    quadraticTo(3f, 9.5f, 4f, 8.7f)
+                    lineTo(10.6f, 3.4f)
+                    quadraticTo(12f, 2.2f, 13.4f, 3.4f)
+                    lineTo(20f, 8.7f)
+                    quadraticTo(21f, 9.5f, 21f, 10.5f)
+                    lineTo(21f, 18.8f)
+                    quadraticTo(21f, 21f, 18.8f, 21f)
+                    lineTo(15f, 21f)
+                    lineTo(15f, 15f)
+                    quadraticTo(15f, 14f, 14f, 14f)
+                    lineTo(10f, 14f)
+                    quadraticTo(9f, 14f, 9f, 15f)
+                    lineTo(9f, 21f)
+                    lineTo(5.2f, 21f)
+                    quadraticTo(3f, 21f, 3f, 18.8f)
+                    close()
+                }, ink, style = pen)
+                Symbol.CHOICES -> {
+                    line(7f, 9f, 12f, 4f)
+                    line(12f, 4f, 17f, 9f)
+                    line(7f, 15f, 12f, 20f)
+                    line(12f, 20f, 17f, 15f)
+                }
+                Symbol.CHECK -> {
+                    line(4f, 12f, 10f, 18f)
+                    line(10f, 18f, 20f, 6f)
+                }
+                Symbol.PERSON -> {
+                    drawCircle(ink, 4f, Offset(12f, 7f), style = pen)
                     drawPath(Path().apply {
-                        moveTo(x - 7f, 21f)
-                        cubicTo(x - 7f, 13f, x + 7f, 13f, x + 7f, 21f)
-                        if (symbol == Symbol.ACCOUNTS) {
-                            moveTo(16f, 3.5f)
-                            cubicTo(20f, 4.5f, 20f, 9.5f, 16f, 10.5f)
-                            moveTo(18f, 15.5f)
-                            quadraticTo(22f, 16.5f, 22f, 21f)
-                        }
+                        moveTo(5f, 21f)
+                        cubicTo(5f, 13f, 19f, 13f, 19f, 21f)
                     }, ink, style = pen)
                 }
-                Symbol.MENU -> {
-                    val contrast = if (ink.luminance() > .5f) Color.Black.copy(.46f) else Color.White.copy(.84f)
-                    for (y in 7..17 step 5) {
-                        val left = Offset(4f, y.toFloat())
-                        val right = Offset(20f, y.toFloat())
-                        drawLine(contrast, left, right, 3.4f, StrokeCap.Round)
-                        drawLine(ink, left, right, 2f, StrokeCap.Round)
-                    }
+                Symbol.SETTINGS -> {
+                    // Preserve the outline over both bright and dark patches of a video.
+                    val edge = if (ink.luminance() > .5f) Color.Black.copy(.4f) else Color.White.copy(.8f)
+                    val halo = Stroke(3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    drawPath(settingsOutline, edge, style = halo)
+                    drawCircle(edge, 3.3f, Offset(12f, 12f), style = halo)
+                    drawPath(settingsOutline, ink, style = pen)
+                    drawCircle(ink, 3.3f, Offset(12f, 12f), style = pen)
                 }
                 Symbol.BACK, Symbol.FORWARD -> {
                     val start = if (symbol == Symbol.BACK) 15f else 9f

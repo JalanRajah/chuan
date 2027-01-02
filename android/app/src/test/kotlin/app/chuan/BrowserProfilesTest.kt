@@ -43,6 +43,30 @@ class BrowserProfilesTest {
         }
     }
 
+    @Test fun platformDirectoryDoesNotCreateProfilesOrTrustAnotherSitesIds() {
+        assertTrue(profiles.snapshot(ig).saved.isEmpty())
+        assertTrue(prefs.all.isEmpty())
+        val id = profiles.active(x)
+        profiles.save(x, "已保存")
+        prefs.edit().putString(ig.id, id).putString("saved:" + ig.id, id).commit()
+        val before = prefs.all
+        assertEquals(AccountList("", emptyList()), profiles.snapshot(ig))
+        assertEquals("已保存", profiles.snapshot(x).saved.single().nickname)
+        assertEquals(before, prefs.all)
+    }
+
+    @Test fun platformDirectoryUsesTheCurrentIdentityWithoutChangingSavedAccounts() {
+        val id = profiles.active(x)
+        val original = profiles.snapshot(x)
+        val before = prefs.all
+        val badge = BrowserProfiles.Badge("Nora", "@nora", null, 1)
+        val visible = profiles.withVisibleAccount(original, badge, profiles.avatars)
+        assertEquals(listOf(LocalAccount(id, "Nora", "@nora")), visible.saved)
+        assertEquals(before, prefs.all)
+        assertEquals(original, profiles.snapshot(x))
+        assertTrue(profiles.snapshot(ig).saved.isEmpty())
+    }
+
     @Test fun listingExistingProfilesKeepsSavedAccountsOnTheirOwnPlatform() {
         val first = profiles.active(ig)
         profiles.active(x)
@@ -195,42 +219,30 @@ class BrowserProfilesTest {
         assertEquals("One", profiles.list(ig).saved.single().nickname)
     }
 
-    @Test fun sidebarThumbnailDoesNotRegisterAnAccountOrReuseAnotherUsersPhoto() {
+    @Test fun platformListDoesNotPersistTheVisibleIdentityOrReuseAnotherUsersPhoto() {
         val id = profiles.active(x)
         val bytes = ByteArrayOutputStream()
         Bitmap.createBitmap(88, 88, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 80, bytes)
         val picture = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
-        val current = JSONObject().put("handle", "@nora").put("avatar", picture)
         val before = prefs.all
-        val avatar = profiles.sidebarProfile(id, current.toString(), profiles.avatars)?.avatar
+        fun show(list: AccountList, handle: String, photo: String? = null) =
+            profiles.withVisibleAccount(list, BrowserProfiles.Badge("Nora", handle, photo, 0), profiles.avatars)
+        val list = show(profiles.snapshot(x), "@nora", picture)
+        assertEquals(id, list.active)
+        val avatar = list.saved.single().avatar
         assertNotNull(avatar)
+        assertSame(avatar, show(list, "@Nora").saved.single().avatar)
+        assertNull(show(list, "@other").saved.single().avatar)
+        assertNull(show(list, "").saved.single().avatar)
+        assertTrue(profiles.snapshot(x).saved.isEmpty())
         assertEquals(before, prefs.all)
-        assertTrue(profiles.list(x).saved.isEmpty())
-        profiles.refresh(x, id, BrowserProfiles.Badge("Nora", "@nora", picture, 1))
-        val saved = prefs.all
-        current.remove("avatar")
-        assertSame(avatar, profiles.sidebarProfile(id, current.toString(), profiles.avatars)?.avatar)
-        assertNull(profiles.sidebarProfile(id, current.put("handle", "@someone_else").toString(), profiles.avatars))
-        assertNull(profiles.sidebarProfile(id, "{}", profiles.avatars))
-        assertNull(profiles.sidebarProfile(id, null, profiles.avatars))
-        assertEquals(saved, prefs.all)
     }
 
-    @Test fun sidebarCountsAreIndependentOfTheAvatarAndNeverPersisted() {
-        val id = profiles.active(x)
+    @Test fun readingPlatformIdentityIgnoresFollowCountsAndNeverWritesPreferences() {
         val before = prefs.all
-        fun profile(following: Any, followers: Any, handle: String = "@nora"): SidebarProfile? {
-            val raw = JSONObject().put("handle", handle).put("following", following).put("followers", followers)
-            return profiles.sidebarProfile(id, raw.toString(), profiles.avatars)
-        }
-        assertEquals(SidebarProfile(null, "20", "737"), profile("20", "737"))
-        assertEquals(SidebarProfile(null, "0", null), profile(0, JSONObject.NULL))
-        assertEquals(SidebarProfile(null, "1,234", "1.2万"), profile("1,234", "1.2万"))
-        assertEquals(SidebarProfile(null, null, "12.8K"), profile(-1, "12.8K"))
-        assertNull(profile("20", "737", ""))
-        assertNull(profile("20", "737", "@wrong/owner"))
-        assertNull(profile("9".repeat(30), "<b>12</b>"))
-        assertNull(profile("3.14", "2 fans"))
+        val badge = profiles.parseBadge(JSONObject().put("name", "Nora").put("handle", "@nora")
+            .put("following", "20").put("followers", "737").toString())
+        assertEquals(BrowserProfiles.Badge("Nora", "@nora", null, -1), badge)
         assertEquals(before, prefs.all)
     }
 

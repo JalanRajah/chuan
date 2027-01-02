@@ -61,6 +61,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // Only the debug browser gets the offline carousel examples. No site endpoints or credentials.
+    sourceSets["debug"].assets.srcDir(rootProject.file("../preview/src/fixtures/carousel"))
     sourceSets["main"].java.srcDir(if (nextWebKit) "src/nextWebKit/kotlin" else "src/stableWebKit/kotlin")
     if (nextWebKit) sourceSets["test"].java.srcDir("src/testNextWebKit/kotlin")
     testOptions { unitTests.isIncludeAndroidResources = true }

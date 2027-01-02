@@ -212,14 +212,35 @@ internal class BrowserTabs(
         badgeJob = null
     }
 
-    override fun readSidebarProfile(network: Network, update: (SidebarProfile) -> Unit) {
-        if (network != Network.X || network != selected || !covered) return
-        val profiles = views.accounts ?: return
-        val tab = current?.takeIf { it.network == network } ?: return
-        val id = tab.profile ?: return
+    override fun observePlatformAccounts(
+        networks: List<Network>, update: (Network, AccountList) -> Unit
+    ): () -> Unit {
+        val profiles = views.accounts ?: return {}
+        if (!covered || destroyed) return {}
+        val request = accountRequest
         val cache = profiles.avatars
-        cancelAccountRead()
-        readNavigation(tab, sidebar = true, parse = { profiles.sidebarProfile(id, it, cache) }, update = update)
+        var observing = true
+        fun valid() = observing && request == accountRequest && covered && !destroyed
+        val saved = networks.mapNotNull { site ->
+            runCatching { profiles.snapshot(site) }.getOrNull()?.let { site to it }
+        }.toMap()
+        saved.forEach { (site, list) -> update(site, list) }
+        val pictures = activity.lifecycleScope.launch {
+            val rows = withContext(Dispatchers.Default) {
+                saved.mapValues { (_, group) -> profiles.withAvatars(group, cache) }
+            }
+            if (!valid()) return@launch
+            rows.forEach { (site, group) -> if (group != saved[site]) update(site, group) }
+
+            // Only the already visible page may supply a fresh identity. Never visit hidden sites.
+            val tab = current ?: return@launch
+            val group = rows[tab.network] ?: return@launch
+            if (tab.profile != group.active) return@launch
+            readNavigation(tab, identityOnly = true, observing = { observing }, parse = { raw ->
+                profiles.parseBadge(raw, cache)?.let { profiles.withVisibleAccount(group, it, cache) }
+            }) { result -> if (valid()) update(tab.network, result) }
+        }
+        return { observing = false; pictures.cancel() }
     }
 
     override fun readAccounts(network: Network, update: (AccountList) -> Unit) {
@@ -243,7 +264,7 @@ internal class BrowserTabs(
             }
         }
         loadPictures(saved)
-        readNavigation(tab, sidebar = false, parse = { profiles.parseBadge(it, cache) }) { badge ->
+        readNavigation(tab, parse = { profiles.parseBadge(it, cache) }) { badge ->
             profiles.refresh(network, saved.active, badge)
             val refreshed = profiles.list(network)
             if (refreshed != saved) {
@@ -255,18 +276,19 @@ internal class BrowserTabs(
 
     /** Snapshot only the selected page. Ignore results after navigation, dismissal or a new request. */
     private fun <T : Any> readNavigation(
-        tab: Tab, sidebar: Boolean, parse: (String?) -> T?, update: (T) -> Unit
+        tab: Tab, identityOnly: Boolean = false, observing: () -> Boolean = { true },
+        parse: (String?) -> T?, update: (T) -> Unit
     ) {
         if (tab.document.waitingForContent || tab.document.error.isNotEmpty() || tab.document.loginVisible) return
         val url = tab.view.url ?: return
         if (!tab.network.isReadingPage(url)) return
         val request = accountRequest
         val attempt = tab.document.attempt
-        fun valid() = request == accountRequest && current === tab && covered && !paused && !stopped &&
+        fun valid() = observing() && request == accountRequest && current === tab && covered && !paused && !stopped &&
             tab.live && attempt == tab.document.attempt && tab.view.url == url
         tab.view.postOnAnimation {
             if (!valid()) return@postOnAnimation
-            views.readerScripts?.readAccount(tab.view, tab.network, sidebar) { raw ->
+            views.readerScripts?.readAccount(tab.view, tab.network, identityOnly) { raw ->
                 if (!valid()) return@readAccount
                 badgeJob = activity.lifecycleScope.launch {
                     val result = withContext(Dispatchers.Default) { parse(raw) } ?: return@launch
@@ -282,6 +304,21 @@ internal class BrowserTabs(
         profiles.save(network, nickname)
         cancelAccountRead()
         return profiles.list(network)
+    }
+
+    override fun selectSavedAccount(network: Network, id: String) {
+        if (network == selected) return switchAccount(network, id)
+        require(!destroyed && covered && !paused && !stopped)
+        val profiles = requireNotNull(views.accounts)
+        // Validate against the saved ids for this site before changing or disposing anything.
+        val target = profiles.target(network, id)
+        if (profiles.snapshot(network).active == target) return
+        profiles.activate(network, target)
+        // Never visit a hidden website on a settings change. Recreate its page on its next visit.
+        if (network == Network.DOUYIN) discardPreload()
+        if (previous?.network == network) releasePrevious()
+        retired.remove(network)
+        pages[network]?.dispose()
     }
 
     override fun switchAccount(network: Network, id: String?) {

@@ -2,9 +2,6 @@ package app.chuan
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,9 +14,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.BlendMode
@@ -30,11 +30,11 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -73,7 +73,12 @@ fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier)
         // the WebView so the card, the page and the keyboard never get a second mask.
         val background = MaterialTheme.colorScheme.background
         val backdrop = if (controller.page.loginVisible) loginShade.compositeOver(background) else background
-        BrowserDrawer(controller, backdrop) {
+        val blocked = if (controller.panel is Panel.Settings || controller.panel is Panel.Actions) {
+            Modifier.clearAndSetSemantics {}.focusProperties { canFocus = false }
+        } else Modifier
+        val accountMotion = rememberAccountSelectMotion((controller.panel as? Panel.Actions)?.picker != null, raiseTitle = true)
+        val accountBackdrop = rememberAccountBackdrop(controller.panel)
+        Surface(color = backdrop, modifier = Modifier.fillMaxSize().then(blocked)) {
             Box(Modifier.fillMaxSize().imePadding()) {
                 // Forms and fixed detail controls end above the dock. A scrolling feed only
                 // needs trailing space in the document, so cards still pass behind the glass.
@@ -81,10 +86,9 @@ fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier)
                 val edgeToEdge = controller.edgeToEdge
                 val pageInsets = if (edgeToEdge) barInsets.only(WindowInsetsSides.Horizontal) else barInsets
                 val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                val reserveDock = !keyboard && controller.readingOnly &&
+                val reserveDock = !keyboard && controller.readingOnly && controller.dockPlatforms.isNotEmpty() &&
                     (controller.layout == PageLayout.SAFE || controller.layout == PageLayout.DETAIL)
                 val clearance = if (reserveDock) readerClearance else 0.dp
-                val accountBackdrop = rememberAccountBackdrop(controller.panel)
                 var wave by remember(controller, controller.page.network) { mutableStateOf<Offset?>(null) }
                 webView(Modifier.fillMaxSize()
                     .accountWave(wave, controller.panel != null || keyboard || controller.page.error != null) { wave = null }
@@ -95,20 +99,36 @@ fun BrowserScreen(controller: BrowserController, webView: @Composable (Modifier)
                     val state = controller.page
                     // Keep the website unobstructed during navigation, even on slow connections.
                     if (state.error != null) LoadError(state, controller)
-                    if (!keyboard && !state.loginVisible && controller.panel == null) {
-                        SidebarButton(controller.edgeToEdge, controller::openSidebar)
+                    if (!keyboard && !state.loginVisible && (controller.panel == null || controller.panel is Panel.Actions)) {
+                        SettingsButton(controller.edgeToEdge, controller::openSettings)
                     }
-                    BrowserBar(controller, keyboard, accountBackdrop) { wave = it }
+                    BrowserBar(controller, keyboard, accountBackdrop, accountMotion) { wave = it }
                 }
             }
         }
+        PlatformActions(controller, accountMotion)
+        AppSettingsPane(controller)
         when (val panel = controller.panel) {
             // Return from a swiped-away editor with a fresh, visible shelf.
             Panel.Saved, Panel.About, is Panel.Editor -> key(panel) { BrowserSheet(controller, panel) }
             is Panel.Reset -> ResetConfirmation(controller, panel.network)
             is Panel.Accounts -> if (panel.naming) SaveAccountDialog(controller)
-            null, Panel.Menu, is Panel.Sidebar -> Unit
+            null, Panel.Menu, is Panel.Settings, is Panel.Actions -> Unit
         }
+    }
+}
+
+@Composable
+private fun BoxScope.SettingsButton(video: Boolean, open: () -> Unit) {
+    IconButton(
+        onClick = open,
+        modifier = Modifier.align(AbsoluteAlignment.TopLeft).absolutePadding(left = 12.dp, top = 12.dp)
+            .size(48.dp).semantics { contentDescription = "打开设置" },
+        colors = IconButtonDefaults.iconButtonColors(
+            contentColor = if (video) Color.White else MaterialTheme.colorScheme.onSurface
+        )
+    ) {
+        Glyph(Symbol.SETTINGS, Modifier.size(24.dp))
     }
 }
 
@@ -151,46 +171,32 @@ private fun LoadError(page: PageState, controller: BrowserController) {
 
 @Composable
 private fun BoxScope.BrowserBar(
-    controller: BrowserController, keyboard: Boolean, backdrop: GlassBackdrop?, onSwitched: (Offset) -> Unit
+    controller: BrowserController, keyboard: Boolean, backdrop: GlassBackdrop?,
+    accountMotion: AccountSelectMotion, onSwitched: (Offset) -> Unit
 ) {
-    val density = LocalDensity.current
-    var movedBottom by remember { mutableStateOf<Dp?>(null) }
-    if (keyboard || controller.panel is Panel.Sidebar) return
+    if (keyboard || controller.panel is Panel.Settings) return
 
-    // Only the capsule takes gestures. The rest of the overlay passes touches to the website.
+    // The parent already applies system bar and cutout insets. Anchor every site to the same edge.
     BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) {
-        val travel = (maxHeight - GlassBarHeight).coerceAtLeast(0.dp)
-        val margin = minOf(8.dp, travel / 2)
-        // A dock dragged to the top must still leave the menu accessible on narrow phones.
-        val narrow = maxWidth < tabWidth * controller.platforms.size + 6.dp + 68.dp * 2
-        val top = if (narrow) minOf(68.dp, travel - margin) else margin
-        val bounds = margin..(travel - top)
-        val initial = if (!controller.readingOnly && controller.page.network == Network.XIAOHONGSHU) 64.dp else glassBarBottom
-        fun bottom() = (movedBottom ?: initial).coerceIn(bounds)
-        val move = rememberDraggableState { dy ->
-            movedBottom = (bottom() - with(density) { dy.toDp() }).coerceIn(bounds)
-        }
-        Box(Modifier.offset(y = -bottom()).loginShade(controller.page.loginVisible)) {
-            GlassTabBar(
-                controller.platforms, controller.page.network, controller::select,
-                openMenu = when {
-                    controller.supportsAccounts -> controller::openAccounts
-                    !controller.readingOnly -> ({ controller.display(Panel.Menu) })
-                    else -> null
-                },
-                longPressLabel = if (controller.supportsAccounts) "切换账号" else "功能菜单",
-                modifier = Modifier.draggable(move, Orientation.Vertical)
+        val pinned = controller.dockPlatforms
+        val bottom = minOf(glassBarBottom, (maxHeight - GlassBarHeight).coerceAtLeast(0.dp))
+        val compact = maxHeight < compactSwitcherHeight
+        Box(Modifier.offset(y = -bottom).graphicsLayer {
+            alpha = if (compact) 1f - accountMotion.lift else 1f
+        }.loginShade(controller.page.loginVisible)) {
+            if (pinned.isNotEmpty()) GlassTabBar(
+                pinned, controller.page.network, controller::tapPlatform,
+                openMenu = if (controller.readingOnly) null else ({ controller.display(Panel.Menu) })
             )
             if (!controller.readingOnly) BrowserMenu(controller)
         }
         if (controller.supportsAccounts && (controller.panel as? Panel.Accounts)?.naming != true) {
-            GlassAccountPicker(controller, bottom(), backdrop, onSwitched)
+            GlassAccountPicker(controller, bottom, backdrop, onSwitched)
         }
     }
 }
 
-// Tint only pixels drawn by the floating bar. Its translucent gaps already
-// show the shaded feed or dock beneath, even when the bar has been dragged.
+// Tint only pixels drawn by the bar. Its translucent gaps already show the shaded feed.
 private fun Modifier.loginShade(visible: Boolean): Modifier = if (!visible) this else drawWithCache {
     val paint = Paint().apply { colorFilter = ColorFilter.tint(loginShade, BlendMode.SrcAtop) }
     val bounds = size.toRect().inflate(20.dp.toPx())

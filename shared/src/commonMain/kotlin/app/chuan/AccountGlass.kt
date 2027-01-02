@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 
 internal expect val Canvas.canBlurLayers: Boolean
 
-/** Shared by the account card and sidebar. Only the covered rectangle is blurred. */
+/** Shared by the account card and platform search results. Only the covered rectangle is blurred. */
 internal class GlassBackdrop(val page: GraphicsLayer, val frost: GraphicsLayer) {
     var pageOrigin by mutableStateOf(Offset.Zero)
     var cardOrigin by mutableStateOf(Offset.Zero)

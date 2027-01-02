@@ -4,34 +4,68 @@ export interface SiteSearch {
   readonly label: string
   readonly search?: { readonly origin: string; toURL: (text: string) => string }
 }
+
+// Each site supplies content actions. The toolbar always appends the shared account switcher.
+interface PreviewSite extends SiteSearch {
+  readonly loginUrl: `https://${string}`
+  readonly actions: readonly { readonly id: string; readonly label: string }[]
+}
+
 export const ig = {
   value: 'ig',
   label: 'Instagram',
+  loginUrl: 'https://www.instagram.com/accounts/login/',
+  actions: [
+    { id: 'stories', label: '快拍' },
+    { id: 'reels', label: 'Reels' },
+    { id: 'explore', label: '探索' },
+  ],
   search: {
     origin: 'https://www.instagram.com',
     toURL: (text: string) => '/explore/search/keyword/?q=' + encodeURIComponent(text),
   },
-} as const satisfies SiteSearch
+} as const satisfies PreviewSite
 export const x = {
   value: 'x',
   label: 'X',
+  loginUrl: 'https://x.com/i/flow/login',
+  actions: [
+    { id: 'trends', label: '趋势' },
+    { id: 'lists', label: '列表' },
+    { id: 'communities', label: '社群' },
+    { id: 'spaces', label: '空间' },
+  ],
   search: {
     origin: 'https://x.com',
     toURL: (text: string) => '/search?q=' + encodeURIComponent(text) + '&src=typed_query',
   },
-} as const satisfies SiteSearch
+} as const satisfies PreviewSite
 export const xhs = {
   value: 'xhs',
   label: '小红书',
+  loginUrl: 'https://www.xiaohongshu.com/website-login/login',
+  actions: [
+    { id: 'notes', label: '笔记' },
+    { id: 'nearby', label: '同城' },
+    { id: 'topics', label: '话题' },
+  ],
   search: {
     origin: 'https://www.xiaohongshu.com',
     toURL: (text: string) =>
       '/search_result?keyword=' + encodeURIComponent(text) + '&source=web_explore_feed',
   },
-} as const satisfies SiteSearch
+} as const satisfies PreviewSite
 export const dy = {
   value: 'dy',
   label: '抖音',
+  // Douyin shows its own sign-in prompt for signed-out visitors to their personal page.
+  loginUrl: 'https://www.douyin.com/user/self',
+  actions: [
+    { id: 'live', label: '直播' },
+    { id: 'dramas', label: '短剧' },
+    { id: 'music', label: '音乐' },
+    { id: 'hot', label: '热榜' },
+  ],
   search: {
     origin: 'https://www.douyin.com',
     toURL: (text: string) => {
@@ -39,7 +73,21 @@ export const dy = {
       return '/search/' + encodeURIComponent(text) + '?type=general'
     },
   },
-} as const satisfies SiteSearch
+} as const satisfies PreviewSite
+
+export type ActionSite = typeof ig | typeof x | typeof xhs | typeof dy
+export type PlatformAction = ActionSite['actions'][number]
+
+// Android handles a fixed local action instead of loading a remote document into the
+// offline WebView. Only a platform ID crosses that boundary, never an account or a URL.
+export function loginLink(site: ActionSite, androidPreview: boolean) {
+  return {
+    href: androidPreview ? 'https://appassets.androidplatform.net/sign-in/' + site.value : site.loginUrl,
+    target: androidPreview ? '_self' : '_blank',
+    rel: 'noopener noreferrer',
+    referrerPolicy: 'no-referrer',
+  } as const
+}
 
 export function resolveSearch(current: SiteSearch, input: string): URL | null {
   const query = input.trim()

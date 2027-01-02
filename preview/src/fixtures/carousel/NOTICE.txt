@@ -1,0 +1,6 @@
+Sample marks for the platform carousel design preview
+Threads, Mastodon, Sina Weibo, Reddit, Telegram, Bilibili, YouTube, Bluesky
+Path data from Simple Icons 14.15.0, https://github.com/simple-icons/simple-icons/tree/14.15.0
+Project license CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
+The brands and their marks belong to their respective owners. The project license
+does not grant trademark rights. These local samples do not imply integration or endorsement.

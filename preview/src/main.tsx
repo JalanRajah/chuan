@@ -1,7 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Settings } from 'lucide-react'
 import { GlassTabBar, GlassTabBarPanel } from './lib/glass-tab-bar'
-import { allowReposition } from './dock'
+import { AppSettingsPane } from './AppSettingsPane'
+import { sampleIds } from './PlatformManagementPage'
+import { readDockOrder, SLOT } from './dockEditor'
+import { readStartPage, saveStartPage } from './settings'
+import { attachSettingsPull } from './settingsPull'
+import { ActionContent } from './ActionContent'
+import { usePlatformActions } from './PlatformActions'
 import clip from './media/clip.mp4'
 import avatar from './media/avatar.jpg'
 import { XFeed } from './XFeed'
@@ -9,10 +16,9 @@ import instagramIcon from './media/instagram.svg'
 import xIcon from './media/x.svg'
 import './style.css'
 
-import { ig, x, xhs as red, dy } from './platform'
+import { ig, x, xhs as red, dy, type PlatformAction } from './platform'
 import { Search } from './Search'
-import { useAccountWave } from './account-wave'
-import { GlassCard } from './lib/glass-card'
+import { manyAccounts, readAccounts, saveAccounts, selectAccount, type Platform } from './previewAccounts'
 import { xhs, note, Glyph } from './visual'
 import ocean from './media/ocean.png'
 import sea from './media/sea.jpg'
@@ -23,8 +29,10 @@ import redIcon from './media/red.svg'
 import dyIcon from './media/dy.svg'
 
 // The Android preview is an isolated asset, with system bars supplied by the OS.
+const longAccountDemo = new URLSearchParams(location.search).get('accounts') === 'many'
 const androidPreview = location.origin === 'https://appassets.androidplatform.net'
 document.documentElement.toggleAttribute('data-android-preview', androidPreview)
+document.documentElement.toggleAttribute('data-css-glass', androidPreview && new URLSearchParams(location.search).get('glass') === 'css')
 
 const platforms = [
   {
@@ -89,12 +97,6 @@ const platforms = [
   },
 ] as const
 
-type Platform = (typeof platforms)[number]['value']
-const accounts = [
-  { name: 'Adam Marsh', handle: '@adam.marsh', photo: avatar, following: '128', followers: '2,416' },
-  { name: 'Priya Raman', handle: '@priya', photo: alps, following: '0', followers: '1.2万' },
-  { name: 'Nora Wilder', handle: '@nora.wilder', photo: sea, following: '20', followers: '737' },
-]
 const clock = (t: number) => '0:' + Math.floor(t).toString().padStart(2, '0')
 
 function Reels({ visible }: { visible: boolean }) {
@@ -335,18 +337,18 @@ function useKeyboard() {
 
 // This logic changes only foreground contrast. It cannot change feed geometry.
 // No pixels are read back from another site. These are the preview's local elements.
-function useOverlayInk(tab: Platform, home: number, sidebar: boolean) {
+function useOverlayInk(tab: Platform, account: string | null, sheetOpen: boolean, page?: PlatformAction) {
   useLayoutEffect(() => {
-    if (sidebar) return
+    if (sheetOpen) return
     const host = document.getElementById('viewer')!
     const search = document.getElementById('topsearch')!
-    const menu = host.querySelector<HTMLButtonElement>('.sidebar-open')!
+    const gear = host.querySelector<HTMLButtonElement>('.settings-open')!
     const shell = search.querySelector<HTMLElement>('.search-shell')!
     const labels = host.querySelectorAll<HTMLElement>('.system > *')
     function refresh() {
       const active = host.querySelector<HTMLElement>('[role=tabpanel]:not([hidden])')
       if (!active) return
-      const paper = !!active.querySelector('.scroller')
+      const paper = tab === 'x' || tab === 'xhs'
       const at = (x: number, y: number) => {
         const item = document.elementsFromPoint(x, y).find((node) => active.contains(node))
         return item?.closest('img,video,[data-photo],.portrait') ?? null
@@ -354,8 +356,8 @@ function useOverlayInk(tab: Platform, home: number, sidebar: boolean) {
       const zone = shell.getBoundingClientRect()
       const cx = zone.x + zone.width / 2,
         cy = zone.y + zone.height / 2
-      const left = menu.getBoundingClientRect()
-      menu.toggleAttribute('data-paper', paper && !at(left.x + left.width / 2, cy))
+      const left = gear.getBoundingClientRect()
+      gear.toggleAttribute('data-paper', paper && !at(left.x + left.width / 2, left.y + left.height / 2))
       // The curved rim refracts a narrow area outside the visible lens.
       // Keep dark lettering until the last strip of pale paper has cleared that rim.
       const reach = zone.height / 2 + 6
@@ -408,257 +410,185 @@ function useOverlayInk(tab: Platform, home: number, sidebar: boolean) {
       host.removeEventListener('scroll', queue, true)
       host.removeEventListener('load', queue, true)
     }
-  }, [tab, home, sidebar])
+  }, [tab, account, sheetOpen, page])
 }
 
+type SettingsPage = 'settings' | 'start' | 'platforms'
+
 function Viewer() {
+  const [dockOrder, setDockOrder] = useState(() => readDockOrder(platforms.map(p => p.value), sampleIds))
+  // Keep every panel mounted, including an unpinned page currently being read.
+  const pinned = useMemo(() => dockOrder.flatMap(id => platforms.filter(p => p.value === id)), [dockOrder])
+  const [startPage, setStartPage] = useState(() => readStartPage(platforms))
+  // An explicit preview link takes priority for this visit only.
   const [tab, setTab] = useState<Platform>(
-    () => platforms.find((item) => item.value === location.hash.slice(1))?.value ?? platforms[0].value,
+    () => platforms.find((item) => item.value === location.hash.slice(1))?.value ?? startPage,
   )
   const current = platforms.find((p) => p.value === tab)!
-  const [panel, showPanel] = useState<number | null>(null)
-  const [sidebar, setSidebar] = useState(false)
-  const menu = useRef<HTMLButtonElement>(null)
-  const close = useRef<HTMLButtonElement>(null)
-  const manage = useRef<HTMLButtonElement>(null)
-  const activeAccount = useRef<HTMLButtonElement>(null)
-  const [choice, choose] = useState<Record<string, number>>({})
-  const selected = choice[tab] ?? 2
-  const wave = useAccountWave(panel !== null)
-  const [home, reset] = useState(0)
-  const day = tab === 'x' || tab === 'xhs'
-  useKeyboard()
-  useOverlayInk(tab, home, sidebar)
-  function openSidebar() {
-    // The closed pane is translated left. Check where each item will land on the local post.
-    const pane = document.getElementById('sidebar')!
-    const shift = document.getElementById('viewer')!.getBoundingClientRect().left - pane.getBoundingClientRect().left
-    for (const row of pane.querySelectorAll<HTMLElement>('.sidebar-stat, .sidebar-manage')) {
-      const rect = row.getBoundingClientRect()
-      const x = rect.left + shift + rect.width / 2
-      const behind = document.elementsFromPoint(x, rect.top + rect.height / 2)
-      row.toggleAttribute('data-paper', !behind.some((el) => el.matches('.x-reading img, .x-reading video')))
-    }
-    setSidebar(true)
+  const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(() => {
+    if (location.hash === '#settings') return 'settings'
+    if (location.hash === '#platforms') return 'platforms'
+    return null
+  })
+  const platformsOpen = settingsPage === 'platforms'
+  const pickingStart = settingsPage === 'start'
+  const sheetOpen = settingsPage !== null
+  const settingsLayer = useRef<HTMLDivElement>(null)
+  const settingsButton = useRef<HTMLButtonElement>(null)
+  const sheetNav = useRef<HTMLButtonElement>(null)
+  const startLink = useRef<HTMLButtonElement>(null)
+  const platformLink = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef<typeof settingsButton | null>(null)
+  const [book, setBook] = useState(longAccountDemo ? manyAccounts : readAccounts)
+  function chooseAccount(platform: Platform, handle: string) {
+    const next = selectAccount(book, platform, handle)
+    if (next === book) return
+    setBook(next)
+    if (!longAccountDemo) saveAccounts(next)
   }
-  function dismissSidebar() {
-    setSidebar(false)
-    requestAnimationFrame(() => menu.current?.focus({ preventScroll: true }))
+  const selected = book[tab].active
+  const [pages, setPages] = useState<Partial<Record<Platform, PlatformAction>>>({})
+  const page = pages[tab]
+  const changePage = (next?: PlatformAction) => setPages(previous => ({ ...previous, [tab]: next }))
+  const actions = usePlatformActions(current, changePage, book[tab], chooseAccount)
+  const day = tab === 'x' || tab === 'xhs'
+  const visible = !sheetOpen
+  const video = (tab === 'dy' && !page) || page?.id === 'reels' || page?.id === 'live'
+  useKeyboard()
+  useOverlayInk(tab, selected, sheetOpen, page)
+
+  function showFeed() {
+    changePage()
+    document.querySelector<HTMLElement>('.dock [aria-selected=true]')?.focus({ preventScroll: true })
+  }
+  function content(platform: Platform, home: ReactNode) {
+    const target = pages[platform]
+    return (
+      <GlassTabBarPanel value={platform}>
+        <div className="home-content" hidden={!!target}>{home}</div>
+        {target && <ActionContent key={target.id} action={target} active={tab === platform && visible} back={showFeed} />}
+      </GlassTabBarPanel>
+    )
+  }
+
+  function openSettings() {
+    actions.clear()
+    setSettingsPage('settings')
+  }
+  function dismissSettings() {
+    returnFocus.current = settingsButton
+    setSettingsPage(null)
+  }
+  function settingsBack() {
+    if (!pickingStart && !platformsOpen) return dismissSettings()
+    returnFocus.current = pickingStart ? startLink : platformLink
+    setSettingsPage('settings')
+  }
+  function chooseStartPage(value: Platform) {
+    if (!saveStartPage(value)) return false
+    setStartPage(value)
+    settingsBack()
+    return true
   }
   useLayoutEffect(() => {
-    if (sidebar) (manage.current ?? close.current)?.focus({ preventScroll: true })
-    if (panel !== null) activeAccount.current?.focus({ preventScroll: true })
-  }, [sidebar, panel])
-  useEffect(() => allowReposition(document.querySelector<HTMLElement>('.dock')!), [])
+    if (sheetOpen && !pickingStart) return attachSettingsPull(settingsLayer.current!, dismissSettings)
+  }, [settingsPage])
+  useLayoutEffect(() => {
+    if (pickingStart) return // The picker focuses the checked option.
+    // Once the previous page is mounted again, restore focus before the next keypress.
+    const target = returnFocus.current ?? (sheetOpen ? sheetNav : null)
+    returnFocus.current = null
+    target?.current?.focus({ preventScroll: true })
+  }, [settingsPage])
   useEffect(() => {
-    const dock = document.querySelector<HTMLElement>('.dock')!
-    let timer = 0,
-      sx = 0,
-      sy = 0
-    function cancel() {
-      clearTimeout(timer)
-    }
-    function down(e: PointerEvent) {
-      cancel()
-      const item = (e.target as Element).closest('[role=tab]')
-      if (item?.getAttribute('aria-selected') !== 'true' || e.button !== 0 || !e.isPrimary) return
-      sx = e.clientX
-      sy = e.clientY
-      timer = window.setTimeout(() => {
-        showPanel(dock.offsetTop)
-      }, 535)
-    }
-    function move(e: PointerEvent) {
-      if (Math.hypot(sx - e.clientX, sy - e.clientY) > 6) cancel()
-    }
     function key(e: KeyboardEvent) {
-      if (e.key !== 'Escape' || (!sidebar && panel === null)) return
+      if (e.defaultPrevented || e.key !== 'Escape' || actions.open) return
+      if (platformsOpen) {
+        if (settingsLayer.current?.querySelector('[data-lifting]') || e.isComposing) return
+        const dismiss = settingsLayer.current?.querySelector<HTMLButtonElement>('.platform-search-outside, .platform-accounts-dismiss')
+        if (dismiss) {
+          e.preventDefault()
+          dismiss.click()
+          return
+        }
+      }
+      if (sheetOpen) settingsBack()
+      else if (page && document.getElementById('topsearch')?.dataset.phase === 'closed') showFeed()
+      else return
       e.preventDefault()
-      if (sidebar) dismissSidebar()
-      else showPanel(null)
     }
-    function menu(e: Event) {
-      e.preventDefault()
-    }
-    dock.addEventListener('pointerdown', down, true)
-    window.addEventListener('pointermove', move, true)
-    window.addEventListener('pointerup', cancel, true)
-    window.addEventListener('pointercancel', cancel, true)
-    dock.addEventListener('contextmenu', menu)
     window.addEventListener('keydown', key, true)
-    return () => {
-      cancel()
-      dock.removeEventListener('pointerdown', down, true)
-      window.removeEventListener('pointermove', move, true)
-      window.removeEventListener('pointerup', cancel, true)
-      window.removeEventListener('pointercancel', cancel, true)
-      window.removeEventListener('keydown', key, true)
-      dock.removeEventListener('contextmenu', menu)
-    }
-  }, [sidebar, panel])
+    return () => window.removeEventListener('keydown', key, true)
+  }, [settingsPage, actions.open, page, tab])
   useEffect(() => {
     document.documentElement.classList.toggle('daylight', day)
-    const dock = document.querySelector<HTMLElement>('.dock')!
-    const active = dock.querySelector<HTMLElement>('[aria-selected=true]')
-    function takeHome() {
-      if (panel !== null) return
-      const field = document.getElementById('keyword') as HTMLInputElement | null
-      field?.blur()
-      document
-        .querySelectorAll<HTMLElement>('[role=tabpanel]:not([hidden]) .scroller')
-        .forEach((e) => e.scrollTo({ top: 0, behavior: 'instant' }))
-      reset((n) => n + 1)
-    }
-    active?.addEventListener('click', takeHome)
-    return () => active?.removeEventListener('click', takeHome)
-  }, [tab, day, panel])
+  }, [day])
   return (
     <>
-      <div className="reader-page" inert={sidebar}>
+      <div className="reader-page" inert={sheetOpen}>
         <button
-          ref={menu}
+          ref={settingsButton}
           type="button"
-          className="sidebar-open"
-          aria-label="打开侧边栏"
-          aria-controls="sidebar"
-          aria-expanded={sidebar}
-          disabled={panel !== null}
-          onClick={openSidebar}
+          className="settings-open"
+          aria-label="打开设置"
+          aria-haspopup="dialog"
+          aria-controls="settings-sheet"
+          aria-expanded={sheetOpen}
+          onClick={openSettings}
         >
-          <Glyph name="menu" size={26} />
+          <Settings size={24} strokeWidth={1.85} aria-hidden="true" />
         </button>
         <GlassTabBar
-          items={platforms}
+          items={pinned}
           aria-label="切换平台"
           value={tab}
+          onReselect={sheetOpen ? undefined : actions.toggle}
+          actionsExpanded={actions.open}
+          onDismissActions={actions.clear}
           onValueChange={(v) => {
-            showPanel(null)
+            actions.clear()
             setTab(v)
           }}
           surface="clear"
           lens="liquid"
-          live={tab === 'dy' && !sidebar}
+          live={video && visible}
           className={day ? 'dock day' : 'dock'}
-          style={{ width: '214px' }}
+          style={{ width: pinned.length * SLOT + 6 }}
         >
-          <GlassTabBarPanel value="ig">
-            <Ocean />
-          </GlassTabBarPanel>
-          <GlassTabBarPanel value="x">
-            <XFeed />
-          </GlassTabBarPanel>
-          <GlassTabBarPanel value="xhs">
-            <Notes />
-          </GlassTabBarPanel>
-          <GlassTabBarPanel value="dy">
-            <Reels visible={tab === 'dy' && panel === null && !sidebar} />
-          </GlassTabBarPanel>
+          {content('ig', <Ocean />)}
+          {content('x', <XFeed />)}
+          {content('xhs', <Notes />)}
+          {content('dy', <Reels visible={tab === 'dy' && !page && visible} />)}
         </GlassTabBar>
+        {actions.layer}
         <Search
-          key={tab + '-' + home}
+          key={tab + '-' + selected}
           site={current}
           offline={androidPreview}
-          webVideo={tab === 'dy' && !sidebar}
+          webVideo={video && visible}
         />
-        <canvas ref={wave.canvas} className="account-wave" aria-hidden="true" data-glass-skip="" hidden />
-        {panel !== null && (
-          <aside
-            className="sheet-pad"
-            onPointerDown={(e) => {
-              if (e.target === e.currentTarget) {
-                e.preventDefault()
-                showPanel(null)
-              }
-            }}
-          >
-            <GlassCard
-              surface="liquid"
-              role="dialog"
-              aria-label={current.label + ' 账号示例'}
-              aria-modal="true"
-              blur={18}
-              tint={0.76}
-              className="account-sheet rounded-[20px]"
-              style={{ top: panel >= 228 ? panel - 182 : panel + 55 }}
-            >
-              {accounts.map(({ name, photo, handle }, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  ref={i === selected ? activeAccount : undefined}
-                  data-selected={i === selected}
-                  aria-pressed={i === selected}
-                  onClick={(event) => {
-                    showPanel(null)
-                    if (i === selected) return
-                    choose({ ...choice, [tab]: i })
-                    reset((n) => n + 1)
-                    wave.play(event.currentTarget, day)
-                  }}
-                >
-                  <img src={photo} aria-hidden="true" alt="" />
-                  <span>
-                    {name}
-                    <small>{handle}</small>
-                  </span>
-                  {i === selected && <Glyph name="done" size={18} />}
-                </button>
-              ))}
-            </GlassCard>
-          </aside>
-        )}
       </div>
-      <div
-        className="sidebar-layer"
-        role={sidebar ? 'dialog' : undefined}
-        aria-modal={sidebar || undefined}
-        aria-label={sidebar ? '侧边栏' : undefined}
-        inert={!sidebar}
-        data-glass-skip=""
-      >
-        {sidebar && (
-          <button
-            ref={close}
-            type="button"
-            className="sidebar-dismiss"
-            aria-label="关闭侧边栏"
-            onClick={dismissSidebar}
-          />
-        )}
-        <aside id="sidebar">
-          {tab === 'x' && (
-            <div className="sidebar-accounts">
-              <img
-                className="sidebar-avatar"
-                src={accounts[selected].photo}
-                alt="当前 X 账号头像"
-                draggable="false"
-              />
-              <div className="sidebar-stats">
-                <span className="sidebar-stat"><strong>{accounts[selected].following}</strong> 正在关注</span>
-                <span className="sidebar-stat"><strong>{accounts[selected].followers}</strong> 关注者</span>
-              </div>
-              <button
-                ref={manage}
-                type="button"
-                className="sidebar-manage"
-                aria-haspopup="dialog"
-                onClick={() => {
-                  setSidebar(false)
-                  showPanel(document.querySelector<HTMLElement>('.dock')!.offsetTop)
-                }}
-              >
-                <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none"
-                  stroke="currentColor" strokeWidth="1.85" strokeLinecap="round">
-                  <circle cx="9" cy="7" r="4" />
-                  <path d="M2 21C2 13 16 13 16 21M16 3.5C20 4.5 20 9.5 16 10.5M18 15.5Q22 16.5 22 21" />
-                </svg>
-                账号管理
-              </button>
-            </div>
-          )}
-        </aside>
-      </div>
+      <AppSettingsPane
+        layerRef={settingsLayer}
+        open={sheetOpen}
+        platformsOpen={platformsOpen}
+        accounts={book}
+        onAccount={chooseAccount}
+        startLink={startLink}
+        pickingStart={pickingStart}
+        startPage={startPage}
+        current={current}
+        platforms={platforms}
+        dockOrder={dockOrder}
+        onDockChange={setDockOrder}
+        onStart={() => setSettingsPage('start')}
+        onChoose={chooseStartPage}
+        onBack={settingsBack}
+        onDismiss={dismissSettings}
+        navRef={sheetNav}
+        platformsRef={platformLink}
+        onPlatforms={() => setSettingsPage('platforms')}
+      />
       {!androidPreview && <Bars />}
     </>
   )
