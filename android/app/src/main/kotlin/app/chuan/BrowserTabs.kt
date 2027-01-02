@@ -128,7 +128,9 @@ internal class BrowserTabs(
         current?.updatePlayerInsets()
     }
 
-    override fun show(network: Network, post: PostLink?) {
+    override fun show(network: Network, post: PostLink?) = showTab(network, post, null)
+
+    private fun showTab(network: Network, post: PostLink?, destination: String?) {
         require(post == null || post.network == network)
         if (destroyed) return
         cancelRecovery()
@@ -143,7 +145,7 @@ internal class BrowserTabs(
         try {
             profile = webTrace("activeProfile") { views.activeProfile(network) }
             val saved = retired.remove(network)
-            if (target == null && saved?.profile == profile) target = saved?.post
+            if (target == null && destination == null && saved?.profile == profile) target = saved?.post
             val prepared = if (network == Network.DOUYIN) claimPreload(profile, target) else null
             val existing = prepared ?: pages[network]?.takeIf { it.profile == profile }
             if (existing == null) {
@@ -158,7 +160,7 @@ internal class BrowserTabs(
             pages[network] = tab
             current = tab
             tab.lastSelection = request
-            if (post != null || !tab.started) tab.load(target?.url ?: network.home)
+            if (destination != null || post != null || !tab.started) tab.load(destination ?: target?.url ?: network.home)
             else webTrace(when {
                 tab.document.waitingForContent -> "reuseLoading"
                 tab.document.error.isNotEmpty() -> "reuseError"
@@ -431,20 +433,26 @@ internal class BrowserTabs(
     }
 
     override fun navigate(action: Navigation) {
-        if (destroyed || action == Navigation.OPEN_EXTERNAL) return
+        if (destroyed) return
+        // Only open first-party reading pages in the selected profile. Never toggle
+        // a like, follow or bookmark, or send account data to another platform.
+        val destination = when (action) {
+            Navigation.HOME -> selected.home
+            Navigation.DOUYIN_FOLLOWING -> "https://www.douyin.com/follow"
+            Navigation.DOUYIN_LIKED -> "https://www.douyin.com/user/self?showTab=like"
+            Navigation.DOUYIN_FAVORITES -> "https://www.douyin.com/user/self?showTab=favorite_collection"
+            Navigation.OPEN_EXTERNAL -> return
+            Navigation.BACK, Navigation.FORWARD, Navigation.RELOAD -> null
+        }
+        if (destination != null && selected.readerSite(destination) == null) return
         cancelRecovery()
         val tab = current
-        if (tab == null) {
-            if (action == Navigation.HOME) retired.remove(selected)
-            show(selected)
-            return
-        }
-        when (action) {
-            Navigation.BACK -> if (tab.view.canGoBack()) tab.history(-1)
-            Navigation.FORWARD -> if (tab.view.canGoForward()) tab.history(1)
-            Navigation.HOME -> tab.load(tab.network.home)
-            Navigation.RELOAD -> tab.retry()
-            Navigation.OPEN_EXTERNAL -> Unit
+        when {
+            tab == null -> showTab(selected, null, destination)
+            destination != null -> tab.load(destination)
+            action == Navigation.BACK -> if (tab.view.canGoBack()) tab.history(-1)
+            action == Navigation.FORWARD -> if (tab.view.canGoForward()) tab.history(1)
+            action == Navigation.RELOAD -> tab.retry()
         }
     }
 

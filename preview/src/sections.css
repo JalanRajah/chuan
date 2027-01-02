@@ -116,7 +116,7 @@
 .section-entries[data-layout='ranking'] img { margin-left: auto; order: 1; }
 .section-entries b { color: var(--muted); width: 18px; text-align: center; }
 .section-entries article:nth-child(-n+3) b { color: #e13e48; }
-:is([data-section='spaces'], [data-section='music']) .section-entries img { border-radius: 50%; }
+:is([data-section='spaces'], [data-section='following']) .section-entries img { border-radius: 50%; }
 .section-entries[data-layout='tiles'] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

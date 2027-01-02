@@ -90,6 +90,8 @@ class BrowserPolicyTest {
         assertFalse(dy.isReadingPage(auth))
         assertEquals(dy.home, dy.publicDestination(auth))
         listOf("https://www.douyin.com/search/food", "https://www.douyin.com/user/abc",
+            "https://www.douyin.com/user/self/edit", "https://www.douyin.com/user/selfish",
+            "https://www.douyin.com/follow/people", "https://www.douyin.com/following",
             "https://www.douyin.com/message", "https://www.douyin.com/video/not-a-post",
             "https://www.douyin.com/video/123/comments", "https://live.douyin.com/",
             "https://creator.douyin.com/", "https://douyin.com.evil.test/", "snssdk1128://feed",

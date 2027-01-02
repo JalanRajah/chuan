@@ -183,6 +183,37 @@ class BrowserScreenTest {
         }
     }
 
+    @Test fun douyinOffersFourReadingDestinationsBeforeAccountSwitching() {
+        startWithProfiles()
+        val tab = ui.onNodeWithContentDescription("抖音")
+        tab.performClick()
+        val destinations = linkedMapOf(
+            "推荐" to Navigation.HOME,
+            "关注" to Navigation.DOUYIN_FOLLOWING,
+            "喜欢" to Navigation.DOUYIN_LIKED,
+            "收藏" to Navigation.DOUYIN_FAVORITES
+        )
+        for ((label, target) in destinations) {
+            tab.assertIsSelected().performClick()
+            val rows = (destinations.keys + "切换账号").map {
+                ui.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            }
+            assertTrue(rows.zipWithNext().all { (a, b) -> a.bottom < b.top && a.center.x == b.center.x })
+            ui.onNodeWithText(label).performClick()
+            ui.runOnIdle {
+                assertEquals(target, actions.last())
+                assertFalse(covered)
+                assertNull(browser.panel)
+                assertTrue(picker.requests.isEmpty())
+                assertTrue(picker.switches.isEmpty())
+            }
+        }
+        assertEquals(destinations.values.toList(), actions)
+        ui.onNodeWithContentDescription("X").performClick().performClick()
+        destinations.keys.forEach { ui.onNodeWithText(it).assertDoesNotExist() }
+        ui.onNodeWithText("首页").assertIsDisplayed()
+    }
+
     @Test fun everyPlatformEndsWithItsOwnAccountSelector() {
         startWithProfiles()
         val homes = listOf("Reels", "首页", "发现", "推荐")

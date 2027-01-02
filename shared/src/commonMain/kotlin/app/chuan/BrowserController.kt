@@ -28,7 +28,10 @@ data class PageState(
     val slowLoading: Boolean = false
 )
 
-enum class Navigation { BACK, FORWARD, RELOAD, HOME, OPEN_EXTERNAL }
+enum class Navigation {
+    BACK, FORWARD, RELOAD, HOME, OPEN_EXTERNAL,
+    DOUYIN_FOLLOWING, DOUYIN_LIKED, DOUYIN_FAVORITES
+}
 
 /** Platform code owns the actual views, cookies and navigation history. */
 interface WebSession {

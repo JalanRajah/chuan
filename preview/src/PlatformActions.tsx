@@ -10,10 +10,10 @@ import AudioWaveformIcon from '@hugeicons/core-free-icons/AudioWaveformIcon'
 import Note02Icon from '@hugeicons/core-free-icons/Note02Icon'
 import Location01Icon from '@hugeicons/core-free-icons/Location01Icon'
 import HashtagIcon from '@hugeicons/core-free-icons/HashtagIcon'
-import LiveStreaming01Icon from '@hugeicons/core-free-icons/LiveStreaming01Icon'
 import PlaySquareIcon from '@hugeicons/core-free-icons/PlaySquareIcon'
-import MusicNote03Icon from '@hugeicons/core-free-icons/MusicNote03Icon'
-import FireIcon from '@hugeicons/core-free-icons/FireIcon'
+import UserMultipleIcon from '@hugeicons/core-free-icons/UserMultipleIcon'
+import FavouriteIcon from '@hugeicons/core-free-icons/FavouriteIcon'
+import Bookmark02Icon from '@hugeicons/core-free-icons/Bookmark02Icon'
 import { GlassButtonGroup, GlassButtonGroupItem } from './lib/glass-button-group'
 import { AccountSelect } from './AccountSelect'
 import type { Accounts, SelectAccount } from './previewAccounts'
@@ -24,7 +24,7 @@ const marks = {
   stories: StatusIcon, reels: Film01Icon, explore: CompassIcon,
   trends: TrendingUpIcon, lists: ListViewIcon, communities: UserGroupIcon, spaces: AudioWaveformIcon,
   notes: Note02Icon, nearby: Location01Icon, topics: HashtagIcon,
-  live: LiveStreaming01Icon, dramas: PlaySquareIcon, music: MusicNote03Icon, hot: FireIcon,
+  recommend: PlaySquareIcon, following: UserMultipleIcon, liked: FavouriteIcon, favorites: Bookmark02Icon,
 }
 
 // Keep the rim fine on dark footage. The default clear lens is tuned for

@@ -129,7 +129,8 @@ private val settingsOutline by lazy {
 }
 
 internal enum class Symbol {
-    BACK, FORWARD, RELOAD, BOOKMARK, SHELF, RESET, INFO, CLOSE, OPEN, ADD, LINK, PERSON, SETTINGS, HOME, CHOICES, CHECK
+    BACK, FORWARD, RELOAD, BOOKMARK, SHELF, RESET, INFO, CLOSE, OPEN, ADD, LINK, PERSON, SETTINGS, HOME, CHOICES, CHECK,
+    PLAY, FOLLOWING, HEART
 }
 
 @Composable
@@ -141,6 +142,29 @@ internal fun Glyph(symbol: Symbol, modifier: Modifier, filled: Boolean = false) 
             fun line(x: Float, y: Float, endX: Float, endY: Float) =
                 drawLine(ink, Offset(x, y), Offset(endX, endY), pen.width, StrokeCap.Round)
             when (symbol) {
+                Symbol.PLAY -> {
+                    drawRoundRect(ink, Offset(2.5f, 2.5f), Size(19f, 19f), CornerRadius(5.5f), style = pen)
+                    drawPath(Path().apply {
+                        moveTo(10f, 8f)
+                        lineTo(16f, 12f)
+                        lineTo(10f, 16f)
+                        close()
+                    }, ink, style = pen)
+                }
+                Symbol.FOLLOWING -> {
+                    drawCircle(ink, 3.75f, Offset(9f, 7.5f), style = pen)
+                    drawArc(ink, 180f, 180f, false, Offset(2f, 14f), Size(14f, 12f), style = pen)
+                    drawArc(ink, -77f, 154f, false, Offset(12f, 4.5f), Size(7f, 7f), style = pen)
+                    drawArc(ink, -76f, 76f, false, Offset(11f, 14.5f), Size(11f, 10f), style = pen)
+                }
+                Symbol.HEART -> drawPath(Path().apply {
+                    moveTo(12f, 20.5f)
+                    cubicTo(9f, 18.5f, 2.5f, 14.5f, 2.5f, 9f)
+                    cubicTo(2.5f, 3.5f, 9f, 1.5f, 12f, 6.5f)
+                    cubicTo(15f, 1.5f, 21.5f, 3.5f, 21.5f, 9f)
+                    cubicTo(21.5f, 14.5f, 15f, 18.5f, 12f, 20.5f)
+                    close()
+                }, ink, style = pen)
                 Symbol.HOME -> drawPath(Path().apply {
                     moveTo(3f, 10.5f)
                     quadraticTo(3f, 9.5f, 4f, 8.7f)

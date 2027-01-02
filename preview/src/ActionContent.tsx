@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import ArrowLeft02Icon from '@hugeicons/core-free-icons/ArrowLeft02Icon'
 import PlayIcon from '@hugeicons/core-free-icons/PlayIcon'
-import type { PlatformAction } from './platform'
+import type { SectionAction } from './platform'
 import { sections, type Photo } from './sectionData'
 import surf from './media/ocean.png'
 import sea from './media/sea.jpg'
@@ -39,7 +39,7 @@ function Stories() {
   )
 }
 
-function VideoPage({ active, live }: { active: boolean; live: boolean }) {
+function VideoPage({ active }: { active: boolean }) {
   const video = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(true)
   useEffect(() => {
@@ -64,15 +64,15 @@ function VideoPage({ active, live }: { active: boolean; live: boolean }) {
         {!playing && <HugeiconsIcon icon={PlayIcon} aria-hidden="true" size={46} />}
       </button>
       <div className="story-caption">
-        <strong>{live ? '五月花园 · 直播预览' : 'may.flowers'}</strong>
-        <p>{live ? '花房里的延时镜头' : '把一整个春天放进五秒钟。'}</p>
+        <strong>may.flowers</strong>
+        <p>把一整个春天放进五秒钟。</p>
       </div>
     </div>
   )
 }
 
 type Props = {
-  action: PlatformAction
+  action: SectionAction
   active: boolean
   back: () => void
 }
@@ -88,7 +88,7 @@ export function ActionContent({ action, active, back }: Props) {
         <span>{action.label}</span>
       </button>
       {page.layout === 'stories' && <Stories />}
-      {page.layout === 'video' && <VideoPage active={active} live={action.id === 'live'} />}
+      {page.layout === 'video' && <VideoPage active={active} />}
       {page.layout === 'explore' && (
         <div className="scroller explore-grid">
           {mosaic.map(photo => <img key={photo} src={photos[photo]} alt="" />)}

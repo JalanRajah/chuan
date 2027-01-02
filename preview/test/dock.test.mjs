@@ -11,7 +11,7 @@ test('a re-tap opens only the current platform’s ordered actions', () => {
     [ig, ['快拍', 'Reels', '探索']],
     [x, ['趋势', '列表', '社群', '空间']],
     [xhs, ['笔记', '同城', '话题']],
-    [dy, ['直播', '短剧', '音乐', '热榜']],
+    [dy, ['推荐', '关注', '喜欢', '收藏']],
   ]) {
     assert.deepEqual(site.actions.map(action => action.label), names)
     assert.equal(new Set(site.actions.map(action => action.id)).size, names.length)
@@ -45,8 +45,17 @@ test('up and down swipes cancel the tap even after reversing or turning sideways
   }
 })
 
-test('every menu item has a matching local section and populated collections', () => {
-  const ids = [ig, x, xhs, dy].flatMap(site => site.actions.map(item => item.id))
+test('Douyin returns to the existing player and has three distinct account views', () => {
+  assert.deepEqual(dy.actions.map(a => a.id), ['recommend', 'following', 'liked', 'favorites'])
+  assert.equal('recommend' in sections, false)
+  assert.equal(sections.following.layout, 'rows')
+  assert.equal(sections.liked.layout, 'tiles')
+  assert.equal(sections.favorites.layout, 'tiles')
+  assert.notDeepEqual(sections.liked.entries, sections.favorites.entries)
+})
+
+test('each action apart from the home feed opens its own populated local section', () => {
+  const ids = [ig, x, xhs, dy].flatMap(site => site.actions.map(item => item.id)).filter(id => id !== 'recommend')
   assert.deepEqual(Object.keys(sections).sort(), ids.sort())
   const titles = new Set()
   for (const id of ids) {

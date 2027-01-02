@@ -61,10 +61,10 @@ export const dy = {
   // Douyin shows its own sign-in prompt for signed-out visitors to their personal page.
   loginUrl: 'https://www.douyin.com/user/self',
   actions: [
-    { id: 'live', label: '直播' },
-    { id: 'dramas', label: '短剧' },
-    { id: 'music', label: '音乐' },
-    { id: 'hot', label: '热榜' },
+    { id: 'recommend', label: '推荐' },
+    { id: 'following', label: '关注' },
+    { id: 'liked', label: '喜欢' },
+    { id: 'favorites', label: '收藏' },
   ],
   search: {
     origin: 'https://www.douyin.com',
@@ -77,6 +77,8 @@ export const dy = {
 
 export type ActionSite = typeof ig | typeof x | typeof xhs | typeof dy
 export type PlatformAction = ActionSite['actions'][number]
+// Douyin recommendations are the original player, never a second video page.
+export type SectionAction = Exclude<PlatformAction, { id: 'recommend' }>
 
 // Android handles a fixed local action instead of loading a remote document into the
 // offline WebView. Only a platform ID crosses that boundary, never an account or a URL.

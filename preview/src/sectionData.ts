@@ -1,4 +1,4 @@
-import type { PlatformAction } from './platform'
+import type { SectionAction } from './platform'
 
 // Local editorial fixtures only. Keeping labels and destinations keyed by the
 // same IDs makes adding a menu entry without a content page a type error.
@@ -89,38 +89,35 @@ export const sections = {
       ['forest', '# 植物日记', '4,762 篇笔记'],
     ],
   },
-  live: { layout: 'video' },
-  dramas: {
-    layout: 'tiles',
-    lead: ['kyoto', '小路尽头的灯', '全 12 集 · 都市故事'],
-    entries: [
-      ['surf', '追浪的人', '第 1 集 · 离岸风'],
-      ['tokyo', '末班车', '第 1 集 · 无人站台'],
-      ['alps', '山间来信', '第 1 集 · 大雪之前'],
-      ['earth', '轨道之外', '第 1 集 · 第一束光'],
-    ],
-  },
-  music: {
+  following: {
     layout: 'rows',
-    lead: ['surf', '海风歌单', '夏日精选 · 轻音乐'],
+    lead: ['surf', '今天的浪刚刚好', '慢慢看海 · 3 分钟前'],
     entries: [
-      ['alps', '山谷回声', '山野 · 03:45'],
-      ['tokyo', '午夜路口', '街角乐团 · 03:18'],
-      ['forest', '一场迟来的雨', '林间 · 02:52'],
-      ['kyoto', '晚灯', '四季 · 03:27'],
-      ['earth', '等到天亮', '蓝星 · 04:12'],
+      ['forest', '慢慢开花', '雨后，绣球开了 · 12 分钟前'],
+      ['tokyo', '街角档案', '等最后一班电车 · 35 分钟前'],
+      ['earth', '在轨日记', '今晚飞过了你的城市 · 1 小时前'],
+      ['alps', '山野来信', '在山脊上等日出 · 2 小时前'],
+      ['kyoto', '行走日记', '小巷里第一盏灯亮了 · 昨天'],
     ],
   },
-  hot: {
-    layout: 'ranking',
-    lead: ['earth', '从太空看城市夜景', '今日热榜 · 自然风光'],
+  liked: {
+    layout: 'tiles',
+    lead: ['kyoto', '傍晚的京都', '行走日记 · 昨天喜欢'],
     entries: [
-      ['surf', '航拍镜头下的冲浪瞬间', '821 万热度'],
-      ['kyoto', '京都的黄昏', '763 万热度'],
-      ['alps', '山顶日出有多美', '624 万热度'],
-      ['tokyo', '好像走进了电影里', '518 万热度'],
-      ['forest', '五秒看完一朵花开', '470 万热度'],
-      ['moon', '今天你拍月亮了吗', '381 万热度'],
+      ['alps', '雪线上的第一束光', '山野来信'],
+      ['surf', '和海浪并肩', '慢慢看海'],
+      ['moon', '从月球看地球升起', '光影档案'],
+      ['tokyo', '雨停后的东京街头', '街角档案'],
     ],
   },
-} as const satisfies Record<PlatformAction['id'], Page>
+  favorites: {
+    layout: 'tiles',
+    lead: ['alps', '周末徒步路线', '山野来信 · 收藏于「旅行清单」'],
+    entries: [
+      ['sea', '海边慢门怎么拍', '摄影技巧'],
+      ['kyoto', '京都散步地图', '旅行清单'],
+      ['forest', '给阳台上的花换盆', '我的花园'],
+      ['earth', '怎么找到过境的空间站', '观星指南'],
+    ],
+  },
+} as const satisfies Record<SectionAction['id'], Page>

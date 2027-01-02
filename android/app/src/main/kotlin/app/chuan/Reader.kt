@@ -39,7 +39,8 @@ private val paths = mapOf(
     ),
     Network.DOUYIN to ReaderPaths(
         "login|passport/web/login|verify|captcha",
-        PageLayout.VIDEO to "(?:video/[0-9]{1,24}/?)?",
+        PageLayout.VIDEO to "(?:(?:video/[0-9]{1,24}|follow)/?)?",
+        PageLayout.FEED to "user/self/?",
         PageLayout.DETAIL to "note/[0-9]{1,24}/?"
     )
 )

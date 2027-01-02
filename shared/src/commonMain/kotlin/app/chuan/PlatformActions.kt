@@ -28,12 +28,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Keep the reader's existing landing pages. The offline demo has additional sample sections.
-internal val Network.homeLabel get() = when (this) {
-    Network.INSTAGRAM -> "Reels"
-    Network.X -> "首页"
-    Network.XIAOHONGSHU -> "发现"
-    Network.DOUYIN -> "推荐"
+private data class ContentAction(val label: String, val destination: Navigation, val icon: Symbol? = null)
+
+private val douyinActions = listOf(
+    ContentAction("推荐", Navigation.HOME, Symbol.PLAY),
+    ContentAction("关注", Navigation.DOUYIN_FOLLOWING, Symbol.FOLLOWING),
+    ContentAction("喜欢", Navigation.DOUYIN_LIKED, Symbol.HEART),
+    ContentAction("收藏", Navigation.DOUYIN_FAVORITES, Symbol.BOOKMARK)
+)
+
+private fun Network.contentActions() = when (this) {
+    Network.INSTAGRAM -> listOf(ContentAction("Reels", Navigation.HOME))
+    Network.X -> listOf(ContentAction("首页", Navigation.HOME, Symbol.HOME))
+    Network.XIAOHONGSHU -> listOf(ContentAction("发现", Navigation.HOME, Symbol.HOME))
+    Network.DOUYIN -> douyinActions
 }
 
 @Composable
@@ -54,6 +62,7 @@ internal fun PlatformActions(controller: BrowserController, accountMotion: Accou
         onDispose { stop() }
     }
     val network = menu.network
+    val actions = remember(network) { network.contentActions() }
     var trigger by remember(network) { mutableStateOf<Rect?>(null) }
     var stack by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Box(
@@ -82,14 +91,16 @@ internal fun PlatformActions(controller: BrowserController, accountMotion: Accou
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    ActionButton(network.homeLabel, 0, {
-                        if (controller.panel === menu && menu.picker == null) controller.navigate(Navigation.HOME)
-                    }, Modifier.graphicsLayer {
-                        alpha = (1f - accountMotion.lift * 1.45f).coerceAtLeast(0f)
-                    }.then(if (accountMotion.visible) Modifier.clearAndSetSemantics {} else Modifier)) {
-                        if (network == Network.INSTAGRAM) ReelsIcon() else Glyph(Symbol.HOME, Modifier.size(22.dp))
+                    actions.forEachIndexed { index, action ->
+                        ActionButton(action.label, index, {
+                            if (controller.panel === menu && menu.picker == null) controller.navigate(action.destination)
+                        }, Modifier.graphicsLayer {
+                            alpha = (1f - accountMotion.lift * 1.45f).coerceAtLeast(0f)
+                        }.then(if (accountMotion.visible) Modifier.clearAndSetSemantics {} else Modifier)) {
+                            if (action.icon == null) ReelsIcon() else Glyph(action.icon, Modifier.size(22.dp))
+                        }
                     }
-                    ActionButton("切换账号", 1, {
+                    ActionButton("切换账号", actions.size, {
                         if (editing == null) controller.openActionAccounts() else controller.dismiss()
                     }, Modifier.onGloballyPositioned {
                         trigger = stack?.localBoundingBoxOf(it, clipBounds = false)

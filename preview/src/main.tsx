@@ -16,7 +16,7 @@ import instagramIcon from './media/instagram.svg'
 import xIcon from './media/x.svg'
 import './style.css'
 
-import { ig, x, xhs as red, dy, type PlatformAction } from './platform'
+import { ig, x, xhs as red, dy, type PlatformAction, type SectionAction } from './platform'
 import { Search } from './Search'
 import { manyAccounts, readAccounts, saveAccounts, selectAccount, type Platform } from './previewAccounts'
 import { xhs, note, Glyph } from './visual'
@@ -447,13 +447,16 @@ function Viewer() {
     if (!longAccountDemo) saveAccounts(next)
   }
   const selected = book[tab].active
-  const [pages, setPages] = useState<Partial<Record<Platform, PlatformAction>>>({})
+  const [pages, setPages] = useState<Partial<Record<Platform, SectionAction>>>({})
   const page = pages[tab]
-  const changePage = (next?: PlatformAction) => setPages(previous => ({ ...previous, [tab]: next }))
+  function changePage(next?: PlatformAction) {
+    const section = next?.id === 'recommend' ? undefined : next
+    setPages(previous => previous[tab] === section ? previous : { ...previous, [tab]: section })
+  }
   const actions = usePlatformActions(current, changePage, book[tab], chooseAccount)
   const day = tab === 'x' || tab === 'xhs'
   const visible = !sheetOpen
-  const video = (tab === 'dy' && !page) || page?.id === 'reels' || page?.id === 'live'
+  const video = (tab === 'dy' && !page) || page?.id === 'reels'
   useKeyboard()
   useOverlayInk(tab, selected, sheetOpen, page)
 

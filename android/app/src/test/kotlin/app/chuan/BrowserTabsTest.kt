@@ -234,6 +234,35 @@ class BrowserTabsTest {
         assertTrue(script.contains("'41px'") && script.contains("'19px'"))
     }
 
+    @Test fun douyinSectionsUseOnlyTheActiveDouyinWebViewAndReturnToRecommendations() {
+        val dy = Network.DOUYIN
+        val routes = listOf(
+            Triple(Navigation.DOUYIN_FOLLOWING, "https://www.douyin.com/follow", PageLayout.VIDEO),
+            Triple(Navigation.DOUYIN_LIKED, "https://www.douyin.com/user/self?showTab=like", PageLayout.FEED),
+            Triple(Navigation.DOUYIN_FAVORITES, "https://www.douyin.com/user/self?showTab=favorite_collection", PageLayout.FEED)
+        )
+        tabs.show(x)
+        val other = pane.getChildAt(0) as WebView
+        routes.forEach { (action, _, _) -> tabs.navigate(action) }
+        assertEquals(x.home, shadowOf(other).lastLoadedUrl)
+        tabs.show(dy)
+        val player = pane.getChildAt(1) as WebView
+        for ((action, url, layout) in routes + Triple(Navigation.HOME, dy.home, PageLayout.VIDEO)) {
+            tabs.navigate(action)
+            assertEquals(url, shadowOf(player).lastLoadedUrl)
+            assertFalse(player.webViewClient.shouldOverrideUrlLoading(player, request(true, url)))
+            assertNull(player.webViewClient.shouldInterceptRequest(player, request(true, url)))
+            player.webViewClient.onPageStarted(player, url, null)
+            player.webViewClient.onPageCommitVisible(player, url)
+            assertEquals(layout, states.last().layout)
+            assertNull(states.last().post)
+            assertEquals(dy.home, dy.publicDestination(url))
+            assertEquals(2, pane.childCount)
+            assertSame(player, pane.getChildAt(1))
+        }
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
     @Test fun douyinKeepsThePlayingPageAndMutesWhenSwitchingToAnotherTab() {
         val dy = Network.DOUYIN
         Network.entries.forEach { tabs.show(it) }
