@@ -1,7 +1,11 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { BadgeCheck, CircleSlash2, Settings } from 'lucide-react'
+import launch from './media/launch-avatar.webp'
+import volcano from './media/volcano.webp'
 import { AccountAvatar } from './AccountPicker'
 import type { Profile } from './previewAccounts'
 import { createReadingHistory, type PostId, type XView } from './xTimeline'
+import { visibleRecommendations, type Pauses } from './xTopics'
 import { authors, byline, followedPosts, followingDelta, recommendations, type ItemId } from './xInteractions'
 import { ActionRow, MoreButton, usePostActions, type PostCard, type PostControls } from './XPostActions'
 import alps from './media/alps.webp'
@@ -15,6 +19,7 @@ import ocean from './media/ocean.png'
 import sea from './media/sea.jpg'
 
 const faces = {
+  launch: <img src={launch} alt="" />,
   night: (
     <svg viewBox="0 0 40 40" width="40" aria-hidden="true">
       <circle cx="20" cy="20" r="10" fill="#4b97f6" />
@@ -42,9 +47,13 @@ const faces = {
 }
 
 type Photo = { image: string; alt: string }
-type Post = Photo & { second?: Photo; age: string; text: string; topic?: string }
+type Post = Partial<Photo> & { second?: Photo; age: string; text: string; topic?: string }
 type Card = PostCard & Post
 const posts: Record<PostId, Post> = {
+  eruption: {
+    age: '16 小时', image: volcano, alt: '火山灰向山谷飘散，熔岩沿火山口流下的概念图',
+    text: '从第一性原理出发的图形学',
+  },
   orbit: {
     age: '9 分钟', image: earth, alt: '从国际空间站俯瞰夜色里的地球，城市灯光连成海岸线',
     text: '从空间站回看地球，才发现城市的灯光把海岸线描得这么清楚。',
@@ -78,6 +87,12 @@ const posts: Record<PostId, Post> = {
     age: '21 分钟', image: alps, alt: '晨光中的阿尔卑斯山脊',
     text: '昨晚住在山屋。清晨拉开窗帘，对面的山尖已经亮了。',
   },
+  council: { age: '5 小时', text: '第一次旁听市议会的公开会议。河边那段旧铁路该怎么用，大家讨论了两个多小时。' },
+  studio: { age: '6 小时', text: '工作室算了一笔账，去年花在器材运输和保险上的钱，已经超过了器材租金。' },
+  denoise: { age: '7 小时', text: '试了下 AI 降噪，夜景里的颗粒少了，远处的星星也少了三颗。' },
+  finals: { age: '8 小时', text: '电竞决赛最后一局，那次绕后值得再看一遍。换到选手视角才知道有多险。' },
+  wallet: { age: '9 小时', text: '今天的读书会聊加密货币。讨论最久的一个问题是，数字钱包里究竟存着什么？' },
+  shortFilm: { age: '10 小时', text: '把海边一整天的视频剪成了 60 秒，最后还是决定只留浪声。' },
 }
 
 function timelineCard(id: PostId): Card {
@@ -87,7 +102,52 @@ function timelineCard(id: PostId): Card {
   return { ...posts[id], id, name, handle, face }
 }
 
-export function PostLayout({ card, age, more, children }: {
+const quoteText = '你能看出火山灰是怎么运动的吗？\n\n我用 WebGPU 模拟了一次火山喷发。山脊改变气流方向，烟柱沿着山谷慢慢散开。只要改变风向，就能看到火山灰转向。整个过程都在浏览器里实时运行。'
+const quoteOriginal = 'Can you see how the ash moves?\n\nI simulated a volcanic eruption with WebGPU. The ridge deflects the wind and the plume slowly spreads through the valley. Change the wind direction and watch the ash turn. It all runs in real time in the browser.'
+
+export function matchingPosts(term: string): PostId[] {
+  return (Object.keys(posts) as PostId[]).filter(id => {
+    const post = posts[id]
+    return [post.text, post.topic, post.alt, ...authors[byline[id]],
+      id === 'eruption' ? '图形实验室 @frame_lab ' + quoteText + quoteOriginal : '']
+      .join(' ').toLocaleLowerCase().includes(term.toLocaleLowerCase())
+  })
+}
+
+function Verified() {
+  return <BadgeCheck className="x-verified" size={16} strokeWidth={2.8} aria-label="已认证" />
+}
+
+function QuotedPost({ card }: { card: Card }) {
+  const [original, showOriginal] = useState(false)
+  const [translate, setTranslate] = useState(true)
+  const english = original || !translate
+  return <>
+    <div className="x-translation">
+      <CircleSlash2 size={15} aria-hidden="true" />
+      <span>{english ? '英语' : '翻译自 英语'}</span>
+      <button type="button" onClick={() => { setTranslate(true); showOriginal(!english) }}>
+        {english ? '翻译帖子' : '显示原文'}
+      </button>
+      <button aria-label="自动翻译" aria-pressed={translate} type="button"
+        onClick={() => { setTranslate(!translate); showOriginal(false) }}><Settings size={15} aria-hidden="true" /></button>
+    </div>
+    <p>{english ? 'Computer graphics from first principles' : card.text}</p>
+    <blockquote className="x-quote">
+      <div className="x-quote-info">
+        <div className="attribution">
+          <img src={forest} alt="" draggable={false} />
+          <strong>图形实验室</strong><Verified /><span className="x-handle">@frame_lab</span><span>· 1月1日</span>
+        </div>
+        {!english && <div className="x-translation"><CircleSlash2 size={15} aria-hidden="true" />翻译自 英语</div>}
+        <p>{english ? quoteOriginal : quoteText}</p>
+      </div>
+      <div className="post-media"><img src={card.image} alt={card.alt} draggable={false} /></div>
+    </blockquote>
+  </>
+}
+
+function PostLayout({ card, age, more, children }: {
   card: { id: string; face: ReactNode; name: string; handle: string }; age: string; more: ReactNode; children: ReactNode
 }) {
   return (
@@ -97,6 +157,7 @@ export function PostLayout({ card, age, more, children }: {
         <div className="writing">
           <div className="attribution">
             <strong>{card.name}</strong>
+            {card.id === 'eruption' && <Verified />}
             <span className="x-handle">{card.handle}</span>
             {age && <span>· {age}</span>}
             {more}
@@ -112,12 +173,14 @@ function Entry({ card, ui, viewed }: { card: Card; ui: PostControls; viewed?: nu
   const age = viewed === undefined ? card.age : new Date(viewed).toTimeString().slice(0, 5) + ' 看过'
   return (
     <PostLayout card={card} age={age} more={<MoreButton post={card} ui={ui} />}>
-      <p>{card.text}</p>
-      {card.topic && <p className="topic">{card.topic}</p>}
-      <div className={card.second ? 'post-media photo-pair' : 'post-media'}>
-        <img src={card.image} alt={card.alt} draggable={false} />
-        {card.second && <img src={card.second.image} alt={card.second.alt} draggable={false} />}
-      </div>
+      {card.id === 'eruption' ? <QuotedPost card={card} /> : <>
+        <p>{card.text}</p>
+        {card.topic && <p className="topic">{card.topic}</p>}
+        {card.image && <div className={card.second ? 'post-media photo-pair' : 'post-media'}>
+          <img src={card.image} alt={card.alt} draggable={false} />
+          {card.second && <img src={card.second.image} alt={card.second.alt} draggable={false} />}
+        </div>}
+      </>}
       <ActionRow post={card} ui={ui} />
     </PostLayout>
   )
@@ -165,15 +228,20 @@ function ProfilePage({ profile, ui }: { profile: Profile; ui: PostControls }) {
 const readingHistory = createReadingHistory()
 const labels = { 'for-you': 'X 图文示例', following: 'X 正在关注', history: 'X 浏览历史', profile: 'X 个人资料' }
 
-export function XFeed({ view = 'for-you', active, profile }: {
-  view?: XView; active: boolean; profile?: Profile
+export function XFeed({ view = 'for-you', active, profile, pauses, subset, label }: {
+  view?: XView; active: boolean; profile?: Profile; pauses?: Pauses; subset?: readonly PostId[]; label?: string
 }) {
   const feed = useRef<HTMLElement>(null)
   const handle = profile?.handle ?? ''
   const lookup = (id: ItemId) => id === 'profile' ? profileCard(profile!) : timelineCard(id)
   const { controls: ui, overlay } = usePostActions(active, profile, lookup)
   const timeline = view === 'following' ? followedPosts(ui.state)
-    : view === 'for-you' ? recommendations(typeof location === 'undefined' ? '' : location.search) : []
+    : view === 'for-you' ? subset ?? visibleRecommendations(
+        recommendations(typeof location === 'undefined' ? '' : location.search), pauses ?? {}) : []
+  const subsetKey = subset?.join(',')
+  useEffect(() => {
+    if (feed.current) feed.current.scrollTop = 0
+  }, [subsetKey])
   useEffect(() => {
     const root = feed.current
     if (!active || !root || view === 'profile' || view === 'history') return
@@ -188,12 +256,15 @@ export function XFeed({ view = 'for-you', active, profile }: {
     }, { root, threshold: .5 })
     for (const post of root.querySelectorAll('article[data-post]')) observer.observe(post)
     return () => observer.disconnect()
-  }, [view, handle, active, ui.state.following])
+  }, [view, handle, active, ui.state.following, subsetKey, pauses])
 
   const visits = view === 'history' ? readingHistory.read(handle) : []
   return (
     <>
-      <section className="x-reading scroller" data-view={view} aria-label={labels[view]} ref={feed}>
+      <section className="x-reading scroller" data-view={view} aria-label={label ?? labels[view]} ref={feed}>
+        {subset?.length === 0 && <p className="x-empty">没有匹配的帖子</p>}
+        {view === 'for-you' && !subset && !timeline.length &&
+          <p className="x-empty">已暂停这些话题。点「为你推荐」可恢复推送。</p>}
         {view === 'profile' && (profile ? <ProfilePage profile={profile} ui={ui} /> : <p className="x-empty">尚未选择 X 账号</p>)}
         {view === 'history' && (visits.length
           ? visits.map(visit => <Entry key={visit.id} card={timelineCard(visit.id)} viewed={visit.time} ui={ui} />)

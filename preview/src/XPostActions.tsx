@@ -13,8 +13,8 @@ export type PostCard = {
   handle: string
   face: ReactNode
   text: string
-  image: string
-  alt: string
+  image?: string
+  alt?: string
 }
 type Panel = 'more' | 'unfollow' | 'reply' | 'repost' | 'quote' | 'views' | 'share' | 'saved'
 type Popup = { panel: Panel; post: PostCard }
@@ -110,8 +110,8 @@ export function ActionRow({ post, ui }: { post: PostCard; ui: PostControls }) {
         onClick={() => ui.update({ kind: 'liked', id })}>
         <Mark kind="like" fill={flags.liked} />{formatCount(count.likes)}
       </button>
-      <button aria-label={'浏览量，' + count.views} aria-haspopup="dialog" onClick={() => ui.open('views', post)}>
-        <Mark kind="views" />{formatCount(count.views)}
+      <button className="x-icon" aria-label={'浏览量，' + count.views} aria-haspopup="dialog" onClick={() => ui.open('views', post)}>
+        <Mark kind="views" />
       </button>
       <button className="x-icon" aria-label="收藏到书签" aria-pressed={flags.bookmarked} onClick={() => ui.bookmark(post)}>
         <Mark kind="bookmark" fill={flags.bookmarked} />
@@ -230,7 +230,7 @@ function PostDialog({ panel, post, ui, profile, lookup }: Popup & {
             {saved.map(id => {
               const card = lookup(id)
               return <div className="x-saved-post" key={id}>
-                <img src={card.image} alt={card.alt} />
+                {card.image && <img src={card.image} alt={card.alt} />}
                 <div><strong>{card.name}</strong><p>{card.text}</p></div>
                 <button aria-label={'移除 ' + card.name + ' 的书签'} onClick={() => ui.bookmark(card)}>
                   <Mark kind="bookmark" fill />

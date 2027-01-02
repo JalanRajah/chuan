@@ -3,8 +3,6 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import ArrowLeft02Icon from '@hugeicons/core-free-icons/ArrowLeft02Icon'
 import PlayIcon from '@hugeicons/core-free-icons/PlayIcon'
 import type { SectionAction } from './platform'
-import type { Profile } from './previewAccounts'
-import { XFeed } from './XFeed'
 import { sections, type Photo } from './sectionData'
 import surf from './media/ocean.png'
 import sea from './media/sea.jpg'
@@ -75,14 +73,13 @@ function VideoPage({ active }: { active: boolean }) {
 
 type Props = {
   action: SectionAction
-  profile?: Profile
   active: boolean
   back: () => void
 }
 
 // The destination lives inside its own tab. The home feed stays mounted below
 // it, so Back doesn't reload a video or lose the reader's scroll offset.
-export function ActionContent({ action, active, profile, back }: Props) {
+export function ActionContent({ action, active, back }: Props) {
   const page = sections[action.id]
   return (
     <section className="section-view" data-section={action.id} aria-label={action.label}>
@@ -90,7 +87,6 @@ export function ActionContent({ action, active, profile, back }: Props) {
         <HugeiconsIcon icon={ArrowLeft02Icon} size={19} strokeWidth={1.8} aria-hidden="true" />
         <span>{action.label}</span>
       </button>
-      {page.layout === 'x' && <XFeed key={profile?.handle} view={page.view} profile={profile} active={active} />}
       {page.layout === 'stories' && <Stories />}
       {page.layout === 'video' && <VideoPage active={active} />}
       {page.layout === 'explore' && (

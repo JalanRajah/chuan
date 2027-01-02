@@ -1,0 +1,97 @@
+/* The original X document owns all text, actions, translation, media and scrolling.
+   Scoped rules fail open on older engines and leave dialogs and editors alone. */
+@scope (html:not(:has(input[type="password"], :fullscreen))) to ([role="dialog"], [aria-modal="true"], [contenteditable="true"]) {
+  [data-testid="primaryColumn"] {
+    --chuan-gutter: clamp(10px, 3.65vw, 14px);
+    --chuan-face: clamp(36px, 11vw, 40px);
+    --chuan-font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    padding-bottom: var(--chuan-dock) !important;
+    border-inline-width: 0 !important;
+  }
+
+  /* Let X decide which timelines are pinned, including list names and their order. */
+  [data-testid="primaryColumn"] [role="tablist"] {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  [data-testid="primaryColumn"] [role="tablist"]::-webkit-scrollbar { display: none; }
+  [data-testid="primaryColumn"] [role="tablist"] > * { flex-shrink: 0 !important; }
+  [data-testid="primaryColumn"] [role="tablist"] [role="tab"] {
+    position: relative !important;
+    min-height: 52px !important;
+    padding-inline: clamp(14px, 3.7vw, 23px) !important;
+    white-space: nowrap !important;
+  }
+  [data-testid="primaryColumn"] [role="tab"] :is(span, div[dir]) {
+    font: 600 15px/20px var(--chuan-font) !important;
+  }
+  [data-testid="primaryColumn"] [role="tab"][aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 3px;
+    border-radius: 3px;
+    background: currentColor;
+    pointer-events: none;
+  }
+  /* Replace only the empty selected-tab marker. Keep the timeline chevron. */
+  [data-testid="primaryColumn"] [role="tab"][aria-selected="true"] > div > div:last-child:empty {
+    background-color: transparent !important;
+  }
+
+  [data-testid="primaryColumn"] article[data-testid="tweet"] {
+    padding-inline: var(--chuan-gutter) 12px !important;
+  }
+  article[data-testid="tweet"] [data-testid="Tweet-User-Avatar"] {
+    width: var(--chuan-face) !important;
+    flex-basis: var(--chuan-face) !important;
+    margin-inline-end: 8px !important;
+  }
+  article[data-testid="tweet"] [data-testid="Tweet-User-Avatar"] > div {
+    width: var(--chuan-face) !important;
+    max-width: 100% !important;
+  }
+  article[data-testid="tweet"] [data-testid="User-Name"] :is(span, time) {
+    font-family: var(--chuan-font) !important;
+    font-size: 15px !important;
+    line-height: 20px !important;
+  }
+  article[data-testid="tweet"] [data-testid="tweetText"],
+  article[data-testid="tweet"] [data-testid="tweetText"] :is(span, a) {
+    font-family: var(--chuan-font) !important;
+    font-size: 15.5px !important;
+    line-height: 1.4 !important;
+  }
+  article[data-testid="tweet"] [data-testid="tweetText"] { overflow-wrap: anywhere; }
+  article[data-testid="tweet"] :is([data-testid="quoteTweet"], div[role="link"]:has([data-testid="User-Name"])) {
+    border-radius: 17px !important;
+    overflow: hidden !important;
+  }
+  article[data-testid="tweet"] [role="group"]:has([data-testid="reply"]) {
+    align-items: center !important;
+    min-height: 40px !important;
+    margin-top: 1px !important;
+  }
+  article[data-testid="tweet"] [role="group"]:has([data-testid="reply"]) svg {
+    width: 18px !important;
+    height: 18px !important;
+  }
+
+  /* Reserve the floating dock's hit area without moving media or adding an empty footer. */
+  [data-testid="BottomBar"]:has([data-testid="AppTabBar_Home_Link"]):not(:has(input, textarea, form, [contenteditable="true"])) {
+    display: none !important;
+  }
+  [data-testid="FloatingActionButtons_Tweet_Button"] {
+    margin-bottom: var(--chuan-dock) !important;
+  }
+  body:not(:has(input:focus, textarea:focus, [contenteditable="true"]:focus))
+    [data-testid="BottomBar"]:has([data-testid="tweetTextarea_0"]) {
+    bottom: var(--chuan-dock) !important;
+  }
+  @media (max-width: 359px) {
+    article[data-testid="tweet"] [data-testid="User-Name"] :is(span, time) { font-size: 14px !important; }
+  }
+}

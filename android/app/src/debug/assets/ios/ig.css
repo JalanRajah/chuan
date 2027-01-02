@@ -1,0 +1,28 @@
+/* A full-bleed Reels player. Never crop landscape media or offset full-screen playback. */
+@scope (html:not(:has(input[type="password"], :fullscreen))) to ([role="dialog"], [aria-modal="true"]) {
+  main article:has(video) {
+    border: none !important;
+    border-radius: 0 !important;
+    margin-inline: 0 !important;
+    max-width: 100vw !important;
+    scroll-margin-bottom: var(--chuan-clearance, 0px);
+  }
+  main article:has(video) video {
+    max-width: 100vw !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+    object-fit: contain !important;
+    background-color: black;
+  }
+  main article:has(video) :is(header, [data-testid="post-caption"]) {
+    font-family: -apple-system, "Helvetica Neue", Arial, sans-serif !important;
+    font-size: 14px !important;
+    line-height: 19px !important;
+  }
+  main article:has(video) header img { border-radius: 50% !important; }
+  main article:has(video) [data-testid="post-caption"] {
+    padding-inline: 14px !important;
+    padding-bottom: var(--chuan-clearance, 0px) !important;
+    overflow-wrap: anywhere;
+  }
+}

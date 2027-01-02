@@ -1,0 +1,14 @@
+/* Collapse the duplicate logo row only on /home, when X supplies a timeline. */
+@scope (html:has([data-testid="primaryColumn"] [role="tablist"] [role="tab"][aria-selected]):not(:has(input[type="password"], :fullscreen))) to ([role="dialog"], [aria-modal="true"]) {
+  [data-testid="TopNavBar"]:not(:has([role="tablist"], [data-testid="app-bar-back"], a[href*="/login"], input, form)) {
+    display: none !important;
+  }
+  [data-testid="primaryColumn"] [role="tab"][aria-selected="true"]::after {
+    transform-origin: left;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    [data-testid="primaryColumn"] [role="tablist"] { scroll-behavior: smooth; }
+    [data-testid="primaryColumn"] [role="tab"] { overflow: visible !important; }
+    [data-testid="primaryColumn"] { overflow-x: clip; }
+  }
+}

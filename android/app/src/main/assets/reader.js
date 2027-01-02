@@ -1,5 +1,5 @@
 // Installed in the top-level website only. The readiness probe returns just a boolean.
-function installReader(site, origins, pagePaths, authPaths, initialTop, initialBottom, dock, pauseInPage = true, installXhsLogin, installXhsFeed) {
+function installReader(site, origins, pagePaths, authPaths, initialTop, initialBottom, dock, pauseInPage = true, installXhsLogin, installXhsFeed, ios = null, watchXHome) {
   if (window !== top || !origins.includes(location.origin)) return
   const key = Symbol.for('chuan.reader')
   if (window[key]) return
@@ -114,6 +114,7 @@ function installReader(site, origins, pagePaths, authPaths, initialTop, initialB
       return false
     }
   })
+  const officialX = site === 'x' && !!ios
   const allowed = url => origins.includes(url.origin) && !url.username && !url.password &&
     (layoutFor(url.pathname) || auth.test(url.pathname))
   const seekBar = '#slidelist .xgplayer:not(:fullscreen) .xgplayer-controls .xgplayer-progress'
@@ -294,15 +295,32 @@ function installReader(site, origins, pagePaths, authPaths, initialTop, initialB
   let sheet
   let style
   let applied
+  let stopXHome
+  function presentation() {
+    const path = location.pathname
+    const layout = layoutFor(path)
+    if (!officialX) return layout
+    if (auth.test(path) || layout === 'SAFE' || /\/(?:photo|video)\/\d+\/?$/.test(path)) return
+    if (layout) return layout
+    // A presentation-only route. Never widen the legacy reader's navigation policy.
+    if (/^\/(?:explore|search|i\/lists\/\d+|[a-zA-Z0-9_]{1,15})\/?$/.test(path) &&
+        !/^\/(?:settings|account|messages|notifications|compose|logout|login|signup|privacy|tos|help|i)\/?$/.test(path)) return 'TIMELINE'
+  }
+
+  function stylesFor(kind) {
+    const clearance = 'html { scroll-padding-bottom: ' + dock + 'px; --chuan-dock: ' + dock + 'px; }'
+    if (officialX) return clearance + ios.base + (kind === 'FEED' ? ios.home : '')
+    const extra = ios && kind !== 'SAFE' ? ios.base : ''
+    return common + (kind === 'VIDEO' ? videoInsets : '') +
+      (kind === 'FEED' ? clearance : '') + (layouts[kind] || '') + extra
+  }
+
   function update() {
-    const kind = layoutFor(location.pathname)
+    const kind = presentation()
     if (kind && kind !== applied) pauseMedia()
-    const css = () => common + (kind === 'VIDEO' ? videoInsets : '') +
-      (kind === 'FEED' ? `html, body { scroll-padding-bottom: ${dock}px; }` : '') +
-      (layouts[kind] || '')
     if ('adoptedStyleSheets' in document && 'replaceSync' in CSSStyleSheet.prototype) {
       if (!sheet) sheet = new CSSStyleSheet()
-      if (kind && applied !== kind) sheet.replaceSync(css())
+      if (kind && applied !== kind) sheet.replaceSync(stylesFor(kind))
       const active = document.adoptedStyleSheets.includes(sheet)
       if (active !== !!kind) {
         document.adoptedStyleSheets = active ? document.adoptedStyleSheets.filter(s => s !== sheet)
@@ -310,15 +328,28 @@ function installReader(site, origins, pagePaths, authPaths, initialTop, initialB
       }
     } else if (document.documentElement) {
       if (!style) style = document.createElement('style')
-      if (kind && applied !== kind) style.textContent = css()
+      if (kind && applied !== kind) style.textContent = stylesFor(kind)
       if (!kind) style.remove()
       else if (!style.isConnected) (document.head || document.documentElement).append(style)
     } else return
     login?.setEnabled(!!kind)
     // A note may open as a layer above the same feed. Keep its scroll geometry.
     feed?.setEnabled(kind === 'FEED' || kind === 'DETAIL')
+    if (officialX && kind !== applied) {
+      stopXHome?.()
+      stopXHome = kind === 'FEED' ? watchXHome?.() : null
+    }
     applied = kind
   }
+
+  // Keep navigation and the official page's controls intact in the live X browser.
+  // Re-evaluate styling for same-document destinations without patching history methods.
+  window.navigation?.addEventListener('currententrychange', update)
+  window.addEventListener('popstate', update)
+  window.addEventListener('pageshow', update)
+  document.addEventListener('DOMContentLoaded', update, { once: true })
+  update()
+  if (officialX) return
 
   function cancel(event) {
     event.preventDefault()
@@ -389,10 +420,5 @@ function installReader(site, origins, pagePaths, authPaths, initialTop, initialB
     navigation.addEventListener('navigate', event => {
       if (reading() && event.cancelable && !allowed(new URL(event.destination.url))) event.preventDefault()
     })
-    navigation.addEventListener('currententrychange', update)
   }
-  window.addEventListener('popstate', update)
-  window.addEventListener('pageshow', update)
-  document.addEventListener('DOMContentLoaded', update, { once: true })
-  update()
 }

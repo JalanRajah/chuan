@@ -26,6 +26,7 @@ internal class BrowserTabs(
     private val views: SiteWebViews = AndroidSiteWebViews(pane.context),
     private val experiments: WebExperiments = WebExperiments(),
     private val preloadNetwork: PreloadNetwork? = null,
+    private val liveBrowser: Boolean = false,
     private val notify: (PageState) -> Unit
 ) : WebSession, AccountSessions {
     private val pages = mutableMapOf<Network, Tab>()
@@ -140,9 +141,14 @@ internal class BrowserTabs(
         return tab.view
     }
 
-    // Keep the source document running for pagination while its UI is drawn by the local reader.
-    internal fun showInReader(enabled: Boolean) {
-        current?.setInReader(enabled)
+    /** Destinations come from app actions, never a URL supplied by the page or the shell. */
+    internal fun openXSection(profile: String? = null): Boolean {
+        if (!liveBrowser || selected != Network.X || destroyed) return false
+        val path = if (profile == null) "explore" else {
+            profile.removePrefix("@").takeIf { it.matches(Regex("[A-Za-z0-9_]{1,15}")) } ?: return false
+        }
+        showTab(Network.X, null, "https://x.com/$path")
+        return true
     }
 
     internal fun showSignIn(site: Network) {
@@ -554,7 +560,7 @@ internal class BrowserTabs(
         var lastSelection = 0L
         var displayed = false
             private set
-        val document = DocumentLoad(network)
+        val document = DocumentLoad(network, liveBrowser)
         private val observation = PageObservation(
             pane, view, document, handler,
             scripts?.let { reader -> { result -> reader.probe(view, network, result) } },
@@ -571,7 +577,6 @@ internal class BrowserTabs(
         private var removeObserver: (() -> Unit)? = null
         private var pauseInPage = true
         private var resumed: Boolean? = null
-        private var inReader = false
         private var hadEditor = false
         private val active get() = live && current === this && document.error.isEmpty() && !paused && !stopped && !covered
         val isProtected get() = hadEditor || (document.error.isEmpty() && !document.inspectContent)
@@ -621,12 +626,12 @@ internal class BrowserTabs(
             }
             // The reader never launches the Android share or upload surfaces.
             view.setDownloadListener { _, _, _, _, _ -> }
-            view.setOnLongClickListener {
+            if (!(liveBrowser && network == Network.X)) view.setOnLongClickListener {
                 live && view.hitTestResult.type != WebView.HitTestResult.EDIT_TEXT_TYPE &&
                     network.isReadingPage(view.url.orEmpty())
             }
             commitScript = webTrace("installReader") {
-                scripts?.install(view, network, initialInsets, pauseInPage, ::owns) { visible ->
+                scripts?.install(view, network, initialInsets, pauseInPage, ::owns, liveBrowser) { visible ->
                     if (!live || document.error.isNotEmpty()) return@install
                     if (view.url?.substringBefore('#') != document.address) return@install
                     document.loginVisible = visible
@@ -721,7 +726,7 @@ internal class BrowserTabs(
             if (document.error.isNotEmpty()) {
                 val entries = view.copyBackForwardList()
                 val url = entries.getItemAtIndex(entries.currentIndex + offset)?.url ?: return
-                if (network.readerSite(url) == null) return
+                if (network.readerSite(url, liveBrowser) == null) return
                 document.start(url, fromApp = false)
                 sync()
                 if (!live) return
@@ -740,20 +745,6 @@ internal class BrowserTabs(
             }
         }
 
-        fun setInReader(value: Boolean) {
-            if (!live || inReader == value) return
-            inReader = value
-            if (!active) return
-            try {
-                if (views.canMute) views.mute(view, inReader)
-                view.importantForAccessibility = if (inReader) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                    else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                if (started) syncMedia()
-            } catch (failure: RuntimeException) {
-                broken(failure)
-            }
-        }
-
         private fun applyPermissions(entering: Boolean) {
             val shown = current === this && document.error.isEmpty()
             val allow = active
@@ -762,11 +753,10 @@ internal class BrowserTabs(
                 if (allow) {
                     updatePlayerInsets()
                     view.visibility = View.VISIBLE
-                    view.importantForAccessibility = if (inReader) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                        else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                     view.onResume()
                     if (started) syncMedia(entering)
-                    if (views.canMute) views.mute(view, inReader)
+                    if (views.canMute) views.mute(view, false)
                 } else {
                     if (views.canMute) views.mute(view, true)
                     activity.leaveFullscreen(this)
@@ -785,7 +775,7 @@ internal class BrowserTabs(
         private fun syncMedia(entering: Boolean = false) {
             if (!live || !pauseInPage) return
             val play = entering && active && network == Network.DOUYIN && views.canMute
-            scripts?.media(view, network, active && !inReader, play && !inReader)
+            scripts?.media(view, network, active, play)
         }
 
         fun publish() {
@@ -851,7 +841,7 @@ internal class BrowserTabs(
             if (!request.isForMainFrame) return request.url.scheme != "https"
             if (document.error.isNotEmpty()) return true
             val url = request.url.toString()
-            val site = network.readerSite(url) ?: return true
+            val site = network.readerSite(url, liveBrowser) ?: return true
             if (!request.isRedirect) {
                 // This may be a same-document jump or be cancelled. Wait for a real start.
                 link = url.substringBefore('#')
@@ -872,7 +862,7 @@ internal class BrowserTabs(
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             // Provider worker thread. Never access tab or activity state here.
-            if (!request.isForMainFrame || network.readerSite(request.url.toString()) != null) return null
+            if (!request.isForMainFrame || network.readerSite(request.url.toString(), liveBrowser) != null) return null
             return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
         }
 
@@ -886,7 +876,7 @@ internal class BrowserTabs(
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             if (!owns(view)) return
-            if (network.readerSite(url) == null) {
+            if (network.readerSite(url, liveBrowser) == null) {
                 view.stopLoading()
                 return reportFailure("仅支持浏览帖子", restricted = true)
             }
@@ -901,7 +891,7 @@ internal class BrowserTabs(
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) {
             if (!owns(view) || url != view.url) return
-            if (network.site(url) != null && network.readerSite(url) == null) {
+            if (network.site(url) != null && network.readerSite(url, liveBrowser) == null) {
                 return reportFailure("仅支持浏览帖子", restricted = true)
             }
             if (!document.history(url)) return

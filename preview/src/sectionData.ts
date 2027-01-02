@@ -6,16 +6,12 @@ export type Photo = 'sea' | 'surf' | 'alps' | 'tokyo' | 'kyoto' | 'earth' | 'moo
 type Entry = readonly [Photo, string, string]
 type Page =
   | { layout: 'stories' | 'explore' | 'video' }
-  | { layout: 'x'; view: 'following' | 'history' | 'profile' }
   | { layout: 'rows' | 'tiles'; lead: Entry; entries: readonly Entry[] }
 
 export const sections = {
   stories: { layout: 'stories' },
   reels: { layout: 'video' },
   explore: { layout: 'explore' },
-  'x-following': { layout: 'x', view: 'following' },
-  history: { layout: 'x', view: 'history' },
-  profile: { layout: 'x', view: 'profile' },
   notes: {
     layout: 'tiles',
     lead: ['kyoto', '一个人的京都散步路线', '行走日记 · 旅行笔记'],

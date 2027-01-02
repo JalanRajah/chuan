@@ -34,6 +34,8 @@ export const x = {
     { id: 'x-following', label: '正在关注' },
     { id: 'history', label: '历史' },
     { id: 'profile', label: '个人资料' },
+    { id: 'search', label: '搜索' },
+    { id: 'settings', label: '设置' },
   ],
   search: {
     origin: 'https://x.com',
@@ -77,11 +79,15 @@ export const dy = {
 
 export type ActionSite = typeof ig | typeof x | typeof xhs | typeof dy
 export type PlatformAction = ActionSite['actions'][number]
-// Home actions reveal the mounted timeline or player, preserving its position.
-export type SectionAction = Exclude<PlatformAction, { id: 'recommend' | 'for-you' }>
+export type XAction = typeof x.actions[number]
+export function isXAction(action: PlatformAction): action is XAction {
+  return x.actions.some(item => item.id === action.id)
+}
+// X uses its own tabs. Other previews can push a section over the existing player.
+export type SectionAction = Exclude<PlatformAction, XAction | { id: 'recommend' }>
 
 export function sectionFor(action?: PlatformAction): SectionAction | undefined {
-  return action?.id === 'recommend' || action?.id === 'for-you' ? undefined : action
+  return !action || action.id === 'recommend' || isXAction(action) ? undefined : action
 }
 
 // Android handles a fixed local action instead of loading a remote document into the

@@ -102,9 +102,6 @@ abstract class StageOfflinePreview : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val html: RegularFileProperty
 
-    @get:Input
-    abstract val live: Property<Boolean>
-
     @get:OutputDirectory
     abstract val destination: DirectoryProperty
 
@@ -112,11 +109,8 @@ abstract class StageOfflinePreview : DefaultTask() {
     fun stage() {
         val source = html.get().asFile
         val target = destination.file(source.name).get().asFile
-        if (live.get()) {
-            // The live shell accepts images only from X's image CDN. Scripts stay local.
-            target.parentFile.mkdirs()
-            target.writeText(source.readText().replace("img-src data: blob:;", "img-src data: blob: https://pbs.twimg.com;"))
-        } else source.copyTo(target, overwrite = true)
+        // The official page loads its own media in a separate WebView.
+        source.copyTo(target, overwrite = true)
     }
 }
 
@@ -125,7 +119,6 @@ for (kind in listOf("preview", "debug")) {
         val task = if (kind == "preview") "stageOfflinePreview" else "stageLiveShell"
         val shell = tasks.register<StageOfflinePreview>(task) {
             html.set(rootProject.layout.projectDirectory.file("../preview/Chuan-Brand.html"))
-            live.set(kind == "debug")
         }
         variant.sources.assets?.addGeneratedSourceDirectory(shell, StageOfflinePreview::destination)
     }

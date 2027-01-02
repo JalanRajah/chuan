@@ -47,9 +47,14 @@ private val paths = mapOf(
 
 private val Network.readerPaths get() = paths.getValue(this)
 
-internal fun Network.readerSite(raw: String): HttpUrl? = site(raw)?.takeIf { readerPaths.allows(it.encodedPath) }
+// Only the live X browser can follow the site's own tabs, profiles and search routes.
+// Both modes enforce the same HTTPS, port and exact first-party host checks.
+internal fun Network.readerSite(raw: String, xWebsite: Boolean = false): HttpUrl? =
+    site(raw)?.takeIf { (xWebsite && this == Network.X) || readerPaths.allows(it.encodedPath) }
 
 internal fun Network.readerLayout(path: String) = readerPaths.layout(path)
+
+internal fun Network.readerSignIn(path: String) = readerPaths.auth.matches(path)
 
 internal fun Network.isReadingPage(raw: String): Boolean = site(raw)?.let { readerLayout(it.encodedPath) != null } == true
 
@@ -63,6 +68,17 @@ internal class ReaderScripts(private val assets: AssetManager) {
     private val xhsLogin by lazy { assets.open("xhs-login.js").bufferedReader().use { it.readText() } }
     private val xhsFeed by lazy { assets.open("xhs-feed.js").bufferedReader().use { it.readText() } }
     private val account by lazy { assets.open("account.js").bufferedReader().use { it.readText() } }
+    private val xMotion by lazy { assets.open("x-home-motion.js").bufferedReader().use { it.readText() } }
+
+    // Only the browser launcher opts in. The original reader keeps its own navigation policy.
+    private val mobileStyles = Network.entries.associateWith { site ->
+        lazy {
+            fun css(name: String) = assets.open("ios/$name.css").bufferedReader().use { it.readText() }
+            JSONObject().put("base", css(site.id)).apply {
+                if (site == Network.X) put("home", css("x-home"))
+            }.toString()
+        }
+    }
 
     fun prepare() {
         script
@@ -93,7 +109,7 @@ internal class ReaderScripts(private val assets: AssetManager) {
     /** Return a commit-time fallback only on WebViews without document-start support. */
     fun install(
         view: WebView, network: Network, insets: ReaderInsets, pauseInPage: Boolean,
-        acceptsShade: (WebView) -> Boolean, setLoginShade: (Boolean) -> Unit
+        acceptsShade: (WebView) -> Boolean, liveBrowser: Boolean = false, setLoginShade: (Boolean) -> Unit
     ): String? {
         val origins = network.webHosts.map { "https://$it" }.toSet()
         // Only the top-level XHS document can request the two chrome tint states.
@@ -119,8 +135,14 @@ internal class ReaderScripts(private val assets: AssetManager) {
             insets.top.toString(), insets.bottom.toString(), readerClearance.value.toInt().toString(),
             pauseInPage.toString()
         ).joinToString(",")
-        val extensions = if (network == Network.XIAOHONGSHU) ",($xhsLogin),($xhsFeed)" else ""
-        val source = "($script)($arguments$extensions);"
+        val extensions = when {
+            network == Network.XIAOHONGSHU -> ",($xhsLogin),($xhsFeed)"
+            liveBrowser -> ",null,null"
+            else -> ""
+        }
+        val styles = if (liveBrowser) "," + mobileStyles.getValue(network).value else ""
+        val motion = if (liveBrowser && network == Network.X) ",($xMotion)" else ""
+        val source = "($script)($arguments$extensions$styles$motion);"
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return source
         WebViewCompat.addDocumentStartJavaScript(view, source, origins)
         return null

@@ -1,6 +1,7 @@
 // Local X fixtures. Only the IDs of posts actually displayed in this tab enter history.
 export const timelines = {
-  'for-you': ['orbit', 'apollo', 'night', 'kyoto', 'wave'],
+  'for-you': ['eruption', 'orbit', 'apollo', 'night', 'kyoto', 'wave',
+    'council', 'studio', 'denoise', 'finals', 'wallet', 'shortFilm'],
   following: ['harbour', 'lanterns', 'ridge', 'apollo'],
 } as const
 export type PostId = (typeof timelines)[keyof typeof timelines][number]

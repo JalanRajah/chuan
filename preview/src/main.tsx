@@ -11,15 +11,15 @@ import { ActionContent } from './ActionContent'
 import { usePlatformActions } from './PlatformActions'
 import clip from './media/clip.mp4'
 import avatar from './media/avatar.jpg'
-import { XFeed } from './XFeed'
-import { LiveFeed, SiteControls } from './LiveFeed'
+import { XPreview, type XPage } from './XPreview'
+import { SiteControls } from './SiteControls'
 import { emptyAccounts, liveMode, useLive } from './live'
 import instagramIcon from './media/instagram.svg'
 import xIcon from './media/x.svg'
 import './style.css'
 import './live.css'
 
-import { ig, x, xhs as red, dy, sectionFor, type PlatformAction, type SectionAction } from './platform'
+import { ig, x, xhs as red, dy, sectionFor, isXAction, type PlatformAction, type SectionAction } from './platform'
 import { Search } from './Search'
 import { activeProfile, manyAccounts, readAccounts, saveAccounts, selectAccount, type Platform } from './previewAccounts'
 import { xhs, note, Glyph } from './visual'
@@ -197,7 +197,7 @@ function Reels({ visible }: { visible: boolean }) {
       <aside id="meta">
         <div id="author">
           <img alt="" src={avatar} draggable={false} />
-          <b>慢慢开花</b>
+          <b>@慢慢开花</b>
         </div>
         <p>花开只用五秒。</p>
       </aside>
@@ -264,34 +264,34 @@ function Notes() {
           <article>
             <img alt="" src={ocean} />
             <h3>海浪的纹路，是清晨留给海岸的信</h3>
-            <small>慢慢看海</small>
+            <small><img alt="" src={sea} />慢慢看海</small>
           </article>
           <article>
             <video src={clip} muted preload="auto" playsInline />
             <h3>把花开的几秒留下来</h3>
-            <small>五月花园</small>
+            <small><img alt="" src={avatar} />五月花园</small>
           </article>
           <article>
             <img src={tokyo} alt="" />
             <h3>夜晚十点的东京街头</h3>
-            <small>街角档案</small>
+            <small><img alt="" src={kyoto} />街角档案</small>
           </article>
         </div>
         <div>
           <article>
             <img alt="" className="forest" src={avatar} />
             <h3>在日落之前，去林间走一走</h3>
-            <small>山野来信</small>
+            <small><img alt="" src={alps} />山野来信</small>
           </article>
           <article>
             <img alt="" className="detail" src={kyoto} />
             <h3>傍晚的京都，沿着小路去看八坂塔</h3>
-            <small>行走日记</small>
+            <small><img alt="" src={tokyo} />行走日记</small>
           </article>
           <article>
             <img src={alps} alt="" />
             <h3>登山日记，云层之上</h3>
-            <small>山海之间</small>
+            <small><img alt="" src={ocean} />山海之间</small>
           </article>
         </div>
       </div>
@@ -343,7 +343,14 @@ function useKeyboard() {
 // No pixels are read back from another site. These are the preview's local elements.
 function useOverlayInk(tab: Platform, account: string | null, sheetOpen: boolean, page?: PlatformAction) {
   useLayoutEffect(() => {
-    if (sheetOpen) return
+    if (sheetOpen || tab === 'x') {
+      // X has no Chuan header. Do not sample the website or a hidden timeline for ink.
+      if (tab === 'x') document.querySelectorAll('.system > *').forEach(el => {
+        el.toggleAttribute('data-dark', true)
+        el.toggleAttribute('data-copy', true)
+      })
+      return
+    }
     const host = document.getElementById('viewer')!
     const search = document.getElementById('topsearch')!
     const gear = host.querySelector<HTMLButtonElement>('.settings-open')!
@@ -352,10 +359,10 @@ function useOverlayInk(tab: Platform, account: string | null, sheetOpen: boolean
     function refresh() {
       const active = host.querySelector<HTMLElement>('[role=tabpanel]:not([hidden])')
       if (!active) return
-      const paper = tab === 'x' || tab === 'xhs'
+      const paper = tab === 'xhs'
       const at = (x: number, y: number) => {
         const item = document.elementsFromPoint(x, y).find((node) => active.contains(node))
-        return item?.closest('img,video,[data-photo],.portrait') ?? null
+        return item?.closest('img,video,[data-photo],.post-media,.portrait') ?? null
       }
       const zone = shell.getBoundingClientRect()
       const cx = zone.x + zone.width / 2,
@@ -456,26 +463,32 @@ function Viewer() {
     }
     const next = selectAccount(book, platform, handle)
     if (next === book) return
+    if (platform === 'x') setXPage('for-you')
     setBook(next)
     if (!longAccountDemo) saveAccounts(next)
   }
   const selected = book[tab].active
+  const [xPage, setXPage] = useState<XPage>('for-you')
   const [pages, setPages] = useState<Partial<Record<Platform, SectionAction>>>({})
   function changePage(next?: PlatformAction) {
+    if (next?.id === 'settings') return openSettings()
     if (liveMode) {
-      if (tab === 'x' && !next && !pages.x && reader.timeline === 'x-following') next = x.actions[0]
-      const id = next?.id
-      if (tab === 'x' && (id === 'x-following' || id === 'for-you')) reader.resetFeed(id)
-      if (id && id !== 'history' && id !== 'profile') reader.send('action', { id })
-      if (tab !== 'x') return
-      if (id === 'x-following') next = undefined
+      if (next) reader.send('action', { id: next.id })
+      return
+    }
+    if (tab === 'x') {
+      if (!next) return setXPage('for-you')
+      if (isXAction(next)) setXPage(next.id === 'x-following' ? 'following' : next.id)
+      return
     }
     const section = sectionFor(next)
     setPages(previous => previous[tab] === section ? previous : { ...previous, [tab]: section })
   }
   const actions = usePlatformActions(current, changePage, book[tab], chooseAccount)
   const reader = useLive(tab, actions.open || sheetOpen, setBook)
-  const page = pages[tab] ?? (liveMode && tab === 'x' && reader.timeline === 'x-following' ? x.actions[1] : undefined)
+  const page = pages[tab]
+  // An unpinned start page still needs a way back to platform management.
+  const showSettings = tab !== 'x' || !pinned.some(p => p.value === 'x')
   const day = liveMode ? !reader.page?.video : tab === 'x' || tab === 'xhs'
   const visible = !sheetOpen
   const video = liveMode ? !!reader.page?.video : (tab === 'dy' && !page) || page?.id === 'reels'
@@ -496,7 +509,6 @@ function Viewer() {
             key={target.id}
             action={target}
             active={tab === platform && visible}
-            profile={activeProfile(book[platform])}
             back={showFeed}
           />
         )}
@@ -531,11 +543,20 @@ function Viewer() {
     // Once the previous page is mounted again, restore focus before the next keypress.
     const target = returnFocus.current ?? (sheetOpen ? sheetNav : null)
     returnFocus.current = null
-    target?.current?.focus({ preventScroll: true })
+    if (target === settingsButton && !showSettings)
+      document.querySelector<HTMLElement>('.dock [aria-selected=true]')?.focus({ preventScroll: true })
+    else target?.current?.focus({ preventScroll: true })
   }, [settingsPage])
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.defaultPrevented || e.key !== 'Escape' || actions.open) return
+      if (e.defaultPrevented || actions.open || document.querySelector('.x-topic-layer')) return
+      if (tab === 'x' && !sheetOpen && !reader.recent && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        if (liveMode) reader.send('action', { id: 'search' })
+        else setXPage('search')
+        return
+      }
+      if (e.key !== 'Escape') return
       if (platformsOpen) {
         if (settingsLayer.current?.querySelector('[data-lifting]') || e.isComposing) return
         const dismiss = settingsLayer.current?.querySelector<HTMLButtonElement>('.platform-search-outside, .platform-accounts-dismiss')
@@ -546,20 +567,22 @@ function Viewer() {
         }
       }
       if (sheetOpen) settingsBack()
+      else if (reader.recent) reader.closeHistory()
+      else if (tab === 'x' && xPage !== 'for-you' && !document.querySelector('.x-popup, .x-tab-popover')) showFeed()
       else if (page && !reader.header && document.getElementById('topsearch')?.dataset.phase === 'closed') showFeed()
       else return
       e.preventDefault()
     }
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
-  }, [settingsPage, actions.open, page, tab, reader.header])
+  }, [settingsPage, actions.open, page, xPage, tab, reader.header, reader.recent])
   useEffect(() => {
     document.documentElement.classList.toggle('daylight', day)
   }, [day])
   return (
     <>
-      <div className="reader-page" inert={sheetOpen}>
-        <button
+      <div className="reader-page" data-site={tab} inert={sheetOpen}>
+        {showSettings && <button
           ref={settingsButton}
           type="button"
           className="settings-open"
@@ -570,7 +593,7 @@ function Viewer() {
           onClick={openSettings}
         >
           <Settings size={24} strokeWidth={1.85} aria-hidden="true" />
-        </button>
+        </button>}
         <GlassTabBar
           items={pinned}
           aria-label="切换平台"
@@ -589,30 +612,25 @@ function Viewer() {
           style={{ width: pinned.length * SLOT + 6 }}
         >
           {liveMode ? platforms.map(platform => (
-            <GlassTabBarPanel key={platform.value} value={platform.value}>
-              {platform.value === 'x' && <div hidden={reader.website || reader.page?.surface === 'opening' || reader.page?.surface === 'error'}>
-                {page && tab === 'x' && <button className="section-back" onClick={showFeed} aria-label="返回当前平台首页">‹ {page.label}</button>}
-                <LiveFeed key={reader.generation + '-' + (pages.x?.id ?? '')} reader={reader} back={showFeed}
-                  active={tab === 'x' && visible && !actions.open} profile={activeProfile(book.x)}
-                  view={pages.x?.id ?? reader.timeline} />
-              </div>}
-            </GlassTabBarPanel>
+            <GlassTabBarPanel key={platform.value} value={platform.value}>{null}</GlassTabBarPanel>
           )) : <>
             {content('ig', <Ocean />)}
-            {content('x', <XFeed active={tab === 'x' && visible && !pages.x} profile={activeProfile(book.x)} />)}
+            <GlassTabBarPanel value="x">
+              <XPreview key={book.x.active} page={xPage} onPage={setXPage} profile={activeProfile(book.x)}
+                active={tab === 'x' && visible && !actions.open} />
+            </GlassTabBarPanel>
             {content('xhs', <Notes />)}
             {content('dy', <Reels visible={tab === 'dy' && !page && visible} />)}
           </>}
         </GlassTabBar>
         {liveMode && <SiteControls reader={reader} />}
         {actions.layer}
-        <Search
+        {tab !== 'x' && <Search
           key={tab + '-' + selected}
           site={current}
           offline={androidPreview}
-          onFind={liveMode && tab === 'x' ? reader.setQuery : undefined}
           webVideo={video && visible}
-        />
+        />}
       </div>
       <AppSettingsPane
         layerRef={settingsLayer}

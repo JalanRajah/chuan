@@ -1,4 +1,4 @@
-/* X's post controls line up with the text column, including the two trailing icons. */
+/* X's post controls line up with the text column, with three trailing icon controls. */
 .x-reading .entry { padding-bottom: 2px; }
 .x-reading .entry p { white-space: pre-line; }
 .x-reading .attribution { align-items: center; }
@@ -27,7 +27,7 @@
 .x-more svg { width: 20px; }
 .x-post-actions {
   display: grid;
-  grid-template-columns: 1fr 1.06fr 1.2fr 1.38fr 36px 36px;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) repeat(3, 36px);
   margin: 2px -9px 0;
   color: #536471;
   font-size: .8125rem;
@@ -64,7 +64,7 @@
 }
 @container (max-width: 365px) {
   .x-post-actions {
-    grid-template-columns: 1fr 1fr 1.1fr 1.4fr 32px 32px;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) repeat(3, 32px);
     margin-inline: -6px -9px;
     font-size: .75rem;
   }

@@ -1,6 +1,7 @@
 import { timelines, type PostId } from './xTimeline.ts'
 
 export const authors = {
+  launch: ['星际视野', '@orbit_lab'],
   night: ['在轨日记', '@orbit_note'],
   day: ['光影档案', '@frame_log'],
   film: ['散步相机', '@slow_lens'],
@@ -8,13 +9,15 @@ export const authors = {
 } as const
 export type Author = keyof typeof authors
 export const byline: Record<PostId, Author> = {
-  orbit: 'night', apollo: 'day', night: 'film', kyoto: 'walker',
+  eruption: 'launch', orbit: 'night', apollo: 'day', night: 'film', kyoto: 'walker',
   wave: 'night', harbour: 'walker', lanterns: 'film', ridge: 'day',
+  council: 'walker', studio: 'day', denoise: 'film', finals: 'night', wallet: 'launch', shortFilm: 'film',
 }
 
 // Each demo account has one post of its own, in addition to the shared timeline.
 export type ItemId = PostId | 'profile'
 const stats: Record<ItemId, [replies: number, reposts: number, likes: number, views: number]> = {
+  eruption: [1234, 1405, 20000, 185700],
   orbit: [24, 86, 637, 15832],
   apollo: [18, 43, 312, 8671],
   night: [7, 21, 168, 3246],
@@ -23,6 +26,12 @@ const stats: Record<ItemId, [replies: number, reposts: number, likes: number, vi
   harbour: [6, 15, 125, 2496],
   lanterns: [12, 28, 354, 5852],
   ridge: [9, 31, 289, 6256],
+  council: [8, 14, 109, 2374],
+  studio: [21, 27, 246, 8105],
+  denoise: [22, 41, 563, 13580],
+  finals: [39, 107, 1830, 52328],
+  wallet: [19, 26, 164, 3987],
+  shortFilm: [18, 73, 401, 9425],
   profile: [5, 12, 93, 1872],
 }
 

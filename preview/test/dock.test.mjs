@@ -3,13 +3,13 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runnerImport } from 'vite'
 import { attachDockGestures, dockGesture, isDockTap } from '../src/dock.ts'
-import { dy, ig, sectionFor, x, xhs } from '../src/platform.ts'
+import { dy, ig, isXAction, sectionFor, x, xhs } from '../src/platform.ts'
 import { sections } from '../src/sectionData.ts'
 
 test('a re-tap opens only the current platform’s ordered actions', () => {
   for (const [site, names] of [
     [ig, ['快拍', 'Reels', '探索']],
-    [x, ['为你推荐', '正在关注', '历史', '个人资料']],
+    [x, ['为你推荐', '正在关注', '历史', '个人资料', '搜索', '设置']],
     [xhs, ['笔记', '同城', '话题']],
     [dy, ['推荐', '关注', '喜欢', '收藏']],
   ]) {
@@ -55,15 +55,13 @@ test('Douyin returns to the existing player and has three distinct account views
   assert.notDeepEqual(sections.liked.entries, sections.favorites.entries)
 })
 
-test('X keeps For You mounted and routes the other actions to the correct X views', () => {
-  const [home, ...rest] = x.actions
-  assert.equal(home.id, 'for-you')
-  assert.equal(sectionFor(home), undefined)
-  assert.deepEqual(rest.map(action => sections[sectionFor(action).id]), [
-    { layout: 'x', view: 'following' },
-    { layout: 'x', view: 'history' },
-    { layout: 'x', view: 'profile' },
-  ])
+test('X website and preview actions never push a second reader header', () => {
+  assert.deepEqual(x.actions.map(item => item.id), ['for-you', 'x-following', 'history', 'profile', 'search', 'settings'])
+  for (const action of x.actions) {
+    assert.equal(isXAction(action), true)
+    assert.equal(sectionFor(action), undefined)
+  }
+  for (const site of [ig, xhs, dy]) assert.ok(!site.actions.some(isXAction))
 })
 
 test('each action apart from the home feed opens its own populated local section', () => {
@@ -72,7 +70,7 @@ test('each action apart from the home feed opens its own populated local section
   const titles = new Set()
   for (const id of ids) {
     const page = sections[id]
-    if (['stories', 'explore', 'video', 'x'].includes(page.layout)) continue
+    if (['stories', 'explore', 'video'].includes(page.layout)) continue
     assert.ok(page.entries.length > 0)
     assert.ok(!titles.has(page.lead[1]))
     titles.add(page.lead[1])

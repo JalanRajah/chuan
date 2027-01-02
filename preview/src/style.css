@@ -3,6 +3,7 @@
 @import './sections.css';
 @import './accounts.css';
 @import './x-actions.css';
+@import './x-ios.css';
 @source "./lib";
 @source "./main.tsx";
 @source "./Search.tsx";
@@ -480,8 +481,8 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
 }
 .ocean-meta {
   position: absolute;
-  left: 16px;
-  bottom: calc(var(--safe) + 96px);
+  left: calc(var(--safeLeft) + 14px);
+  bottom: calc(var(--safe) + 92px);
   font-size: 15px;
   line-height: 1.4;
   text-shadow: 0 1px 7px #0007;
@@ -501,13 +502,14 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
   border: 1.25px solid white;
 }
 .ocean-meta b {
-  font-size: 16px;
+  font-size: 15px;
   letter-spacing: 0.12px;
   font-weight: 650;
 }
 .ocean-meta p {
-  margin-top: 9px;
-  font-size: 15px;
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 19px;
 }
 #reel {
   color: white;
@@ -522,8 +524,10 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
 #meta {
   bottom: calc(113px + var(--safe));
 }
+#author b { font-size: 17px; font-weight: 600; line-height: 23px; }
 #meta p {
-  font-size: 14px;
+  font-size: 15px;
+  line-height: 21px;
 }
 /* Identical full-bleed content rectangle for media and reading views.
    Only the controls observe safe-area insets. */
@@ -555,17 +559,8 @@ body[data-ime] :is(.ocean-meta, #meta, #scrub) {
 .x-reading article {
   border-bottom: 1px solid #eff3f4;
 }
-/* The first byline clears the floating controls. The gap scrolls away with the post. */
-.x-reading > article:first-child {
-  margin-block-start: calc(var(--safeTop) + var(--air) + 40px);
-}
-/* Split columns can be dark behind the clock but light behind the battery.
-   Keep the scroller's own background under both. Full-bleed media stays edge to edge. */
-html[data-android-preview] :is(.x-reading:not([data-view='profile']), .notes) {
+html[data-android-preview] .notes {
   border-block-start: var(--safeTop) solid transparent;
-}
-html[data-android-preview] .x-reading:not([data-view='profile']) > article:first-child {
-  margin-block-start: calc(var(--air) + 40px);
 }
 .x-reading img {
   display: block;
@@ -725,21 +720,17 @@ html[data-android-preview] .x-reading:not([data-view='profile']) > article:first
 }
 .columns {
   display: flex;
-  gap: 5px;
-  padding: 0;
-}
-.columns > div > article:first-child {
-  border-start-start-radius: 0;
-  border-start-end-radius: 0;
+  gap: 4px;
+  padding: 4px calc(var(--safeRight) + 4px) 0 calc(var(--safeLeft) + 4px);
 }
 .columns > div {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 9px;
+  gap: 4px;
   min-width: 0;
 }
-.columns img,
+.columns article > img,
 .columns video {
   display: block;
   width: 100%;
@@ -754,23 +745,27 @@ html[data-android-preview] .x-reading:not([data-view='profile']) > article:first
   object-position: bottom;
 }
 .columns article {
-  border-radius: 12px;
+  border-radius: 8px;
   overflow: hidden;
   color: #191920;
   background: white;
 }
 .columns h3 {
-  margin: 9px 10px;
+  margin: 8px 10px;
   font-size: 14px;
-  font-weight: 550;
-  line-height: 1.5;
+  font-weight: 600;
+  line-height: 20px;
 }
 .columns small {
-  display: block;
-  margin: 10px 10px 14px;
-  color: #646473;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 8px 10px 10px;
+  color: #707070;
+  line-height: 18px;
   font-size: 12px;
 }
+.columns small img { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
 .reader-page {
   position: absolute;
   inset: 0;
@@ -788,6 +783,19 @@ html[data-android-preview] .x-reading:not([data-view='profile']) > article:first
   color: white;
   touch-action: manipulation;
 }
+/* The current X page can stay visible after its shortcut is removed.
+   Keep a way back to settings without covering any of X's timeline tabs. */
+.reader-page[data-site=x] > .settings-open {
+  top: auto;
+  bottom: calc(var(--safe) + 83px);
+  z-index: 3;
+  background: rgb(255 255 255 / .9);
+  border-radius: 50%;
+  color: #16181c;
+  box-shadow: 0 1px 6px #0f14191f;
+}
+.reader-page[data-site=x] > .settings-open svg { filter: none; }
+html[data-native-ime] .reader-page[data-site=x] > .settings-open { display: none; }
 .settings-open svg,
 .sek-lens {
   filter: drop-shadow(0 0 1px #031523b3) drop-shadow(0 1px 2px #0315238c);

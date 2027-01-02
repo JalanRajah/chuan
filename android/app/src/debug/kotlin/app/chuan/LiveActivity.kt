@@ -20,15 +20,13 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A pending URL describes the next document, not what the WebView is still drawing. */
-internal fun PageState.liveSurface(login: Boolean, official: Boolean, openingPost: Boolean): String = when {
+/** For X, the official website owns home, lists, posts, profiles and search. */
+internal fun PageState.liveSurface(login: Boolean): String = when {
     error != null -> "error"
-    network == Network.X && openingPost && waitingForContent -> "opening"
-    network != Network.X && (login || loginVisible || layout == PageLayout.SAFE) -> "login"
-    network == Network.X && layout == PageLayout.DETAIL -> "post"
+    login -> "login"
+    network == Network.X -> "web"
+    loginVisible || layout == PageLayout.SAFE -> "login"
     layout == PageLayout.DETAIL -> "detail"
-    official -> "official"
-    network == Network.X -> if (layout == PageLayout.FEED) "feed" else "login"
     else -> "web"
 }
 
@@ -40,7 +38,12 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
     private lateinit var status: PreviewStatusBar
     private lateinit var views: AndroidSiteWebViews
     private lateinit var tabs: BrowserTabs
-    private lateinit var timeline: LiveTimeline
+    private val history = XHistory()
+    private val homeTab by lazy {
+        XHomeShortcut(assets.open("x-home-tab.js").bufferedReader().use { it.readText() }, ::homeDocument) {
+            toast("请在 X 首页选择时间线")
+        }
+    }
     private val profiles get() = views.accounts
     private var selected: Network? = null
     private var page: PageState? = null
@@ -50,13 +53,8 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
     private var covered = false
     private var original: String? = null
     private val priorSessions = mutableSetOf<Network>()
-    private var identityChecked = false
     private var login = false
-    private var inspectOfficial = false
-    private var nextFeed = ""
     private var surface = ""
-    private var openingPost: PostLink? = null
-    private val postBack by lazy { assets.open("x-post-back.js").bufferedReader().use { it.readText() } }
     private var lastPageMessage = ""
     private var epoch = 0
     private val choices = mutableMapOf<String, String>()
@@ -76,32 +74,12 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
         Network.entries.filterTo(priorSessions) {
             runCatching { profiles.snapshot(it).active.isNotEmpty() }.getOrDefault(false)
         }
-        tabs = BrowserTabs(this, pane, views, preloadNetwork = WifiPreloadNetwork(this)) { state ->
+        tabs = BrowserTabs(this, pane, views, preloadNetwork = WifiPreloadNetwork(this), liveBrowser = true) { state ->
             if (state.network == selected) {
                 page = state
                 renderPage(state)
             }
         }
-        timeline = LiveTimeline(assets.open("x-timeline.js").bufferedReader().use { it.readText() },
-            ::homeDocument, { event ->
-                if (event.optString("type") in setOf("posts", "following-empty")) {
-                    original = null
-                    login = false
-                    val avatar = event.remove("photo") as? String
-                    if (avatar != null) {
-                        val key = profiles.snapshot(Network.X).active
-                        if (photos.put(key, avatar) != avatar) publishAccounts()
-                    }
-                    if (!identityChecked) {
-                        identityChecked = true
-                        refreshIdentity(hasTimeline = true)
-                    }
-                }
-                send(event)
-            }, {
-                inspectOfficial = true
-                page?.let(::renderPage)
-            })
         try {
             shell = LiveShell(this, ::command)
         } catch (failure: BrowserError) {
@@ -123,8 +101,7 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
         onBackPressedDispatcher.addCallback(this) {
             if (player != null) leaveFullscreen()
             else shell.escape {
-                if (login || inspectOfficial || surface == "detail" || surface == "post" || surface == "opening") backToReading()
-                else if (surface == "feed") finish()
+                if (login || surface == "detail") backToReading()
                 else if (!tabs.back()) finish()
             }
         }
@@ -153,6 +130,7 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
                         tabs.cover(covered)
                         layoutPage()
                         if (covered) {
+                            homeTab.cancel()
                             publishAccounts()
                             refreshIdentity()
                         } else page?.let(::renderPage)
@@ -166,29 +144,19 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
                 else -> {
                     if (selected != site || !foreground || message.optInt("epoch", -1) != epoch) return
                     when (action) {
-                        "more" -> if (!covered && site == Network.X && surface == "feed") timeline.more()
-                        "post" -> if (site == Network.X && surface == "feed" && !covered) timeline.post(message.optString("id"))?.let {
-                            timeline.stop()
-                            openingPost = it
-                            tabs.show(site, it)
-                        }
                         "action" -> navigate(site, message.optString("id"))
-                        "retry" -> { timeline.stop(); tabs.navigate(Navigation.RELOAD) }
-                        "official" -> if (site == Network.X && surface == "feed") {
-                            inspectOfficial = true
-                            page?.let(::renderPage)
+                        "visit" -> if (site == Network.X) {
+                            history.find(message.optString("id"))?.let { tabs.show(site, it) }
                         }
+                        "retry" -> { homeTab.cancel(); tabs.navigate(Navigation.RELOAD) }
                         "close" -> backToReading()
                         "done" -> if (surface == "login") {
-                            if (site != Network.X) {
-                                if (login && tabs.selectedReader(site) != null) {
-                                    retainSession(site)
-                                    refreshIdentity()
-                                }
-                                original = null
+                            if (login && tabs.selectedReader(site) != null) {
+                                retainSession(site)
+                                refreshIdentity()
                             }
+                            original = null
                             login = false
-                            inspectOfficial = false
                             tabs.navigate(Navigation.HOME)
                         }
                     }
@@ -202,12 +170,22 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
 
     private fun navigate(site: Network, id: String) {
         when (site) {
-            Network.X -> if (id == "for-you" || id == "x-following") {
-                openingPost = null
-                inspectOfficial = false
-                nextFeed = id
-                if (homeDocument() == null) tabs.navigate(Navigation.HOME)
-                else page?.let(::renderPage)
+            Network.X -> {
+                homeTab.cancel()
+                when (id) {
+                    "for-you", "x-following" -> {
+                        homeTab.request(id)
+                        if (homeDocument() == null) tabs.navigate(Navigation.HOME)
+                        else if (!covered) homeTab.whenReady()
+                    }
+                    "search" -> tabs.openXSection()
+                    "profile" -> {
+                        val group = profiles.snapshot(site)
+                        val handle = group.saved.firstOrNull { it.id == group.active }?.handle.orEmpty()
+                        if (!tabs.openXSection(handle)) toast("请先登录，等 X 显示当前账号后再试")
+                    }
+                    "history" -> send(JSONObject().put("type", "history").put("items", history.items()))
+                }
             }
             Network.DOUYIN -> when (id) {
                 "recommend" -> tabs.navigate(Navigation.HOME)
@@ -222,13 +200,10 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
 
     private fun select(site: Network) {
         if (original != null) backToReading()
-        timeline.stop()
+        homeTab.cancel()
         selected = site
-        identityChecked = false
-        inspectOfficial = false
         original = null
         login = false
-        nextFeed = ""
         page = null
         lastPageMessage = ""
         tabs.show(site)
@@ -236,28 +211,31 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
     }
 
     private fun homeDocument(): WebView? {
-        if (!foreground || selected != Network.X || inspectOfficial) return null
+        if (!foreground || selected != Network.X) return null
         return tabs.selectedReader(Network.X)?.takeIf {
             Network.X.site(it.url.orEmpty())?.encodedPath?.trimEnd('/') == "/home"
         }
     }
 
-    private fun useWebsite() = surface in setOf("web", "login", "detail", "post", "official")
+    private fun useWebsite() = surface == "web" || surface == "login" || surface == "detail"
 
     private fun renderPage(state: PageState) {
         if (!::shell.isInitialized || isDestroyed) return
-        val home = homeDocument()
-        val next = state.liveSurface(login, inspectOfficial, openingPost != null)
-        if (next != "feed" || home == null) timeline.stop()
-        tabs.showInReader(next == "feed" || next == "opening")
-        if (state.network == Network.X && openingPost != null && next != "opening") {
-            // A commit may happen while the app is paused. Bind on resume in that case.
-            if (next != "post" || state.post != openingPost || foreground) {
-                if (next == "post" && state.post == openingPost) installPostBack(state)
-                openingPost = null
+        if (state.network == Network.X) {
+            history.visit(state)
+            if (login && homeDocument() != null) {
+                // Only the newly selected profile can finish this explicit sign-in.
+                login = false
+                original = null
+                retainSession(Network.X)
+                publishAccounts()
+                refreshIdentity()
             }
+            if (state.error != null || state.layout != PageLayout.FEED) homeTab.cancel()
         }
-        val signature = listOf(state.network.id, epoch, next, state.layout, state.error, state.host).joinToString()
+        val next = state.liveSurface(login)
+        val signature = listOf(state.network.id, epoch, next, state.layout == PageLayout.VIDEO,
+            state.error, state.host, state.loginVisible).joinToString()
         if (signature != lastPageMessage) {
             lastPageMessage = signature
             surface = next
@@ -265,32 +243,18 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
             // Wait for the trusted UI's hit regions before passing touches to a new page.
             shell.routeTouches(false, null)
             send(JSONObject().put("type", "page").put("surface", next).put("host", state.host)
-                .put("openingId", openingPost?.takeIf { next == "opening" }?.url?.substringAfterLast('/'))
                 .put("error", state.error).put("video", state.layout == PageLayout.VIDEO))
         }
-        if (home != null && next == "feed" && !covered) {
-            val target = nextFeed
-            nextFeed = ""
-            timeline.show(home, target)
-        }
-    }
-
-    // A direct X permalink can send its Back button to the author's profile.
-    // Only bind the first post after a verified home entry, never a photo, login or reply.
-    private fun installPostBack(state: PageState) {
-        val post = state.post ?: return
-        val view = tabs.selectedReader(Network.X) ?: return
-        val history = view.copyBackForwardList()
-        if (history.currentIndex < 1) return
-        val previous = history.getItemAtIndex(history.currentIndex - 1)?.url ?: return
-        if (Network.X.site(previous)?.encodedPath?.trimEnd('/') != "/home") return
-        view.evaluateJavascript("($postBack)(${JSONObject.quote(post.url)})", null)
+        if (!covered && state.network == Network.X && !state.waitingForContent) homeTab.whenReady()
     }
 
     private fun layoutPage() {
         val video = page?.layout == PageLayout.VIDEO && surface == "web"
-        val header = if (surface in setOf("login", "official", "detail")) 52 else 0
-        val bottom = if ((header > 0 || surface == "post" || surface == "opening") && !ime) 88 else 0
+        val header = if (surface == "login" || surface == "detail") 52 else 0
+        // A direct X login redirect has no Chuan header, but its fixed submit button
+        // still needs to sit above the dock until the keyboard opens.
+        val signIn = selected == Network.X && page?.loginVisible == true
+        val bottom = if (!ime && (header > 0 || signIn)) 88 else 0
         val density = resources.displayMetrics.density
         pane.setPadding(area.left, if (video) 0 else area.top + (header * density).toInt(),
             area.right, if (video || ime) 0 else area.bottom + (bottom * density).toInt())
@@ -318,7 +282,7 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
         send(JSONObject().put("type", "book").put("book", book))
     }
 
-    private fun refreshIdentity(hasTimeline: Boolean = false) {
+    private fun refreshIdentity() {
         val site = selected ?: return
         val view = tabs.selectedReader(site) ?: return
         val id = profiles.snapshot(site).active
@@ -329,11 +293,10 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
                 val badge = withContext(Dispatchers.Default) { profiles.parseBadge(raw) }
                 if (stamp != epoch || site != selected || view !== tabs.selectedReader(site) ||
                     view.url != address || id != profiles.snapshot(site).active) return@launch
-                val snapshot = profiles.snapshot(site)
                 if (badge != null && badge.name.isNotBlank()) {
                     profiles.refresh(site, id, badge)
                     if (badge.photo != null) photos[id] = "data:image/jpeg;base64," + badge.photo
-                } else if (hasTimeline && site == Network.X && !snapshot.currentSaved) retainSession(site)
+                }
                 publishAccounts()
             }
         }
@@ -365,13 +328,8 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
             else -> original ?: group.saved.firstOrNull()?.id
         }
         login = id == null
-        identityChecked = false
-        if (site == Network.X) {
-            openingPost = null
-            timeline.clear()
-        }
-        inspectOfficial = false
-        nextFeed = ""
+        homeTab.cancel()
+        if (site == Network.X) history.clear()
         epoch++
         send(JSONObject().put("type", "reset"))
         try {
@@ -395,13 +353,9 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
         val restore = original
         original = null
         login = false
-        inspectOfficial = false
         if (restore != null && profiles.snapshot(site).active != restore) {
             tabs.cover(true)
             try { changeAccount(site, restore) } finally { tabs.cover(covered) }
-        } else if (surface == "opening") {
-            openingPost = null
-            tabs.navigate(Navigation.HOME)
         } else if (page?.layout == PageLayout.DETAIL && tabs.back()) return
         else if (homeDocument() != null) page?.let(::renderPage)
         else tabs.navigate(Navigation.HOME)
@@ -440,7 +394,7 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
     override fun onPause() {
         foreground = false
         status.stop()
-        timeline.stop()
+        homeTab.cancel()
         tabs.pause(true)
         if (::shell.isInitialized) shell.onPause()
         super.onPause()
@@ -452,7 +406,8 @@ class LiveActivity : ComponentActivity(), BrowserWindow {
         if (::tabs.isInitialized) tabs.trimMemory(level)
     }
     override fun onDestroy() {
-        timeline.clear()
+        homeTab.cancel()
+        history.clear()
         tabs.destroy()
         leaveFullscreen()
         if (::shell.isInitialized) {

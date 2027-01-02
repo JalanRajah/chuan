@@ -3,7 +3,7 @@ package app.chuan
 import okhttp3.HttpUrl
 
 /** Facts for one main document. Raw addresses are only used here, in memory, to match callbacks. */
-internal class DocumentLoad(private val network: Network) {
+internal class DocumentLoad(private val network: Network, private val xWebsite: Boolean = false) {
     var attempt = 0L
         private set
     var progress = 0
@@ -23,6 +23,7 @@ internal class DocumentLoad(private val network: Network) {
     private var committedBeforeStart = false
     private var host = network.domain
     private var layout: PageLayout? = null
+    private var siteSignIn = false
     private var httpFailure = false
     // A provider can still report the old URL while the next request is in flight.
     private val superseded = linkedSetOf<String>()
@@ -103,7 +104,7 @@ internal class DocumentLoad(private val network: Network) {
     /** Some login/region redirects commit before WebViewClient receives a start. */
     fun visible(url: String, currentUrl: String?, finished: Boolean): Boolean {
         if (error.isNotEmpty()) return false
-        val site = network.readerSite(url) ?: return false
+        val site = network.readerSite(url, xWebsite) ?: return false
         val next = url.substringBefore('#')
         if (next != address) {
             if (finished || pending == null || next == committed || next in superseded ||
@@ -121,7 +122,7 @@ internal class DocumentLoad(private val network: Network) {
     /** A pushState must never promote the old page while a different document is pending. */
     fun history(url: String): Boolean {
         if (pending != null || committed == null || error.isNotEmpty()) return false
-        val site = network.readerSite(url) ?: return false
+        val site = network.readerSite(url, xWebsite) ?: return false
         val next = url.substringBefore('#')
         if (next != committed) confirm(next, site)
         return true
@@ -130,6 +131,7 @@ internal class DocumentLoad(private val network: Network) {
     private fun describe(site: HttpUrl?) {
         host = site?.host ?: network.domain
         layout = site?.let { network.readerLayout(it.encodedPath) }
+        siteSignIn = xWebsite && network == Network.X && site != null && network.readerSignIn(site.encodedPath)
     }
 
     private fun confirm(next: String, site: HttpUrl) {
@@ -166,7 +168,8 @@ internal class DocumentLoad(private val network: Network) {
         val state = if (pending != null || url == committed) PageState(
             network, host, back, forward, progress, error.ifEmpty { null },
             post = confirmedPost.takeIf { pending == null && error.isEmpty() },
-            waitingForContent = waitingForContent, layout = layout ?: PageLayout.SAFE
+            waitingForContent = waitingForContent, layout = layout ?: PageLayout.SAFE,
+            loginVisible = siteSignIn && error.isEmpty()
         ) else network.summary(url, back, forward, progress, error)
         if (state.waitingForContent) return state
         return if (loginVisible && network == Network.XIAOHONGSHU && error.isEmpty() &&

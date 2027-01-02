@@ -24,14 +24,6 @@ import org.json.JSONObject
 internal const val SHELL_ORIGIN = "https://appassets.androidplatform.net"
 internal const val SHELL_DOCUMENT = "$SHELL_ORIGIN/assets/Chuan-Brand.html"
 
-internal fun allowLiveImage(raw: String): Boolean {
-    val url = secure(raw) ?: return false
-    return url.host == "pbs.twimg.com" && url.fragment == null &&
-        url.encodedPath.matches(Regex("/(?:profile_images|sticky|media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb|card_img)/[A-Za-z0-9_./-]+")) &&
-        url.querySize <= 2 && url.queryParameterNames.all { it == "format" || it == "name" } &&
-        (0 until url.querySize).all { url.queryParameterValue(it)?.matches(Regex("[A-Za-z0-9_-]{1,16}")) == true }
-}
-
 /** This view only hosts the bundled UI. Website documents use separate, unbridged profiles. */
 @SuppressLint("ViewConstructor", "SetJavaScriptEnabled")
 internal class LiveShell(context: Context, private val receive: (JSONObject) -> Unit) : WebView(context) {
@@ -66,7 +58,6 @@ internal class LiveShell(context: Context, private val receive: (JSONObject) -> 
                 val address = request.url.toString()
                 if (request.method == "GET") {
                     if (request.isForMainFrame && address == source) local.shouldInterceptRequest(request.url)?.let { return it }
-                    if (!request.isForMainFrame && allowLiveImage(address)) return null
                 }
                 return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
             }
@@ -117,7 +108,8 @@ internal class LiveShell(context: Context, private val receive: (JSONObject) -> 
                 rect.optInt(2).toFloat(), rect.optInt(3).toFloat()
             )
         }
-        passThrough = nativePage && controls.isNotEmpty()
+        // When the IME hides the dock the whole visible document remains interactive.
+        passThrough = nativePage
     }
 
     // Let Android route the whole gesture to the official page below a transparent region.

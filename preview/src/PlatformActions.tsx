@@ -6,6 +6,8 @@ import CompassIcon from '@hugeicons/core-free-icons/CompassIcon'
 import SparklesIcon from '@hugeicons/core-free-icons/SparklesIcon'
 import UserCheck01Icon from '@hugeicons/core-free-icons/UserCheck01Icon'
 import HistoryIcon from '@hugeicons/core-free-icons/HistoryIcon'
+import Search01Icon from '@hugeicons/core-free-icons/Search01Icon'
+import Settings01Icon from '@hugeicons/core-free-icons/Settings01Icon'
 import UserIcon from '@hugeicons/core-free-icons/UserIcon'
 import Note02Icon from '@hugeicons/core-free-icons/Note02Icon'
 import Location01Icon from '@hugeicons/core-free-icons/Location01Icon'
@@ -23,6 +25,7 @@ import type { ActionSite, PlatformAction } from './platform'
 const marks = {
   stories: StatusIcon, reels: Film01Icon, explore: CompassIcon,
   'for-you': SparklesIcon, 'x-following': UserCheck01Icon, history: HistoryIcon, profile: UserIcon,
+  search: Search01Icon, settings: Settings01Icon,
   notes: Note02Icon, nearby: Location01Icon, topics: HashtagIcon,
   recommend: PlaySquareIcon, following: UserMultipleIcon, liked: FavouriteIcon, favorites: Bookmark02Icon,
 }
@@ -49,6 +52,8 @@ export function usePlatformActions(site: ActionSite, select: (action: PlatformAc
     if (!menu || menu.closing) return
     menu.trigger.focus({ preventScroll: true })
     if (action) select(action)
+    // Do not leave an exiting toolbar over the sheet or steal focus from X's search field.
+    if (action?.id === 'settings' || action?.id === 'search') return clear()
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) clear()
     else setMenu({ ...menu, closing: action?.id ?? 'dismiss' })
   }

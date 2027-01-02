@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chuan · X website presentation</title>
+<body>
+<output id="result">Running…</output>
+<header data-testid="TopNavBar">X</header>
+<main data-testid="primaryColumn">
+  <div role="tablist">
+    <button role="tab" aria-selected="true"><span>为你推荐</span><span id="topics" aria-hidden="true">⌄</span></button>
+    <button role="tab" aria-selected="false"><span>正在关注</span></button>
+  </div>
+  <section role="region" aria-label="时间线">
+  <article data-testid="tweet">
+    <div data-testid="tweetText">正文</div>
+    <div role="link"><div data-testid="User-Name">引用</div></div>
+    <div role="group">
+      <button data-testid="reply">回复</button>
+      <button data-testid="retweet">转发</button>
+      <button data-testid="like">喜欢</button>
+      <button data-testid="bookmark">书签</button>
+    </div>
+  </article>
+  </section>
+</main>
+<script src="../../main/assets/reader.js"></script>
+<script src="../../debug/assets/x-home-motion.js"></script>
+<script>
+  // Serve android/app/src locally. No remote site, session, credentials or network actions.
+  async function run() {
+    const check = (ok, message) => { if (!ok) throw new Error(message) }
+    const css = async name => {
+      const file = await fetch('../../debug/assets/ios/' + name + '.css')
+      if (!file.ok) throw new Error(name + '.css')
+      return file.text()
+    }
+    const ios = { base: await css('x'), home: await css('x-home') }
+    const by = selector => document.querySelector(selector)
+    const style = (selector, pseudo) => getComputedStyle(by(selector), pseudo)
+    const original = by('article')
+    const path = location.pathname
+    history.replaceState({}, '', '/home')
+    try {
+      installReader('x', [location.origin], { FEED: '^/home$', DETAIL: '^/u/status/1(/photo/1)?$' },
+        '^/i/flow/', 24, 12, 80, true, null, null, ios, watchXHome)
+      check(style('header').display === 'none', 'duplicate logo is hidden')
+      check(style('[role=tab]').minHeight === '52px', 'tab size')
+      check(style('[aria-selected=true]', '::after').height === '3px', 'active tab marker')
+      check(style('article [role=link]').borderRadius === '17px', 'quoted post')
+      const [home, following] = document.querySelectorAll('[role=tab]')
+      const select = async (from, to) => {
+        from.setAttribute('aria-selected', 'false')
+        to.setAttribute('aria-selected', 'true')
+        await Promise.resolve()
+        return document.getAnimations()
+      }
+      check(!document.getAnimations().length, 'no motion on first paint')
+      // The active tab belongs to X. Its menu must remain usable without a timeline transition.
+      let opens = 0
+      const dialog = document.createElement('div')
+      dialog.setAttribute('role', 'dialog')
+      dialog.textContent = '暂停话题推送'
+      home.addEventListener('click', event => {
+        if (event.target === by('#topics') && !event.defaultPrevented) {
+          opens++
+          document.body.append(dialog)
+        }
+      }, { once: true })
+      by('#topics').click()
+      await Promise.resolve()
+      check(opens === 1 && dialog.getBoundingClientRect().height > 0, 'site handles the topic menu')
+      check(home.getAttribute('aria-selected') === 'true' && !document.getAnimations().length,
+        'no timeline transition opening the menu')
+      dialog.remove()
+      const enabled = !matchMedia('(prefers-reduced-motion: reduce)').matches &&
+        'pseudoElement' in KeyframeEffect.prototype
+      for (const [from, to, sign] of [[home, following, 1], [following, home, -1]]) {
+        const effects = await select(from, to)
+        if (!enabled) {
+          check(!effects.length, 'reduced motion')
+          continue
+        }
+        const indicator = effects.find(a => a.effect.pseudoElement === '::after')
+        const feed = effects.find(a => a.effect.target === by('section'))
+        check(indicator?.effect.target === to && !!feed, 'selected underline and original timeline')
+        check(parseFloat(feed.effect.getKeyframes()[0].translate) * sign > 0, 'slide direction')
+        check(indicator.effect.getTiming().duration === 340 && feed.effect.getTiming().duration === 340,
+          'matching transition duration')
+        check(original === by('article') && document.querySelectorAll('article').length === 1, 'no cloned posts')
+      }
+      for (const button of document.querySelectorAll('article button')) {
+        let handled = false
+        button.onclick = e => { handled = !e.defaultPrevented }
+        button.click()
+        check(handled && button.getBoundingClientRect().height > 0, button.textContent)
+      }
+      history.pushState({}, '', '/u/status/1')
+      check(!document.getAnimations().length, 'cancel on navigation')
+      check(!(await select(home, following)).length, 'no home motion on details')
+      check(style('header').display !== 'none', 'detail retains navigation')
+      check(style('[data-testid=tweetText]').fontSize === '15.5px', 'body size')
+      for (const route of ['/i/flow/login', '/i/flow/verify_account', '/u/status/1/photo/1', '/settings']) {
+        history.replaceState({}, '', route)
+        check(!document.adoptedStyleSheets.length, 'unmodified ' + route)
+      }
+      history.replaceState({}, '', '/home')
+      check(document.adoptedStyleSheets.length === 1 && original === by('article'), 'same article on return')
+      by('[role=tablist]').remove()
+      check(style('header').display !== 'none', 'missing timeline leaves navigation in place')
+      return 'X website passed'
+    } finally {
+      history.replaceState({}, '', path)
+    }
+  }
+  run().then(value => { document.querySelector('#result').textContent = value })
+    .catch(err => { document.querySelector('#result').textContent = 'Failed: ' + err.message })
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+/* The two columns and recycled note positions are managed by xhs-feed.js. */
+@scope (.feeds-page .feeds-container[data-chuan-feed]) to ([role="dialog"], [aria-modal="true"]) {
+  .note-item { border-radius: 8px !important; }
+  .note-item .footer {
+    font-family: -apple-system, "PingFang SC", sans-serif !important;
+    gap: 8px !important;
+  }
+  .note-item .footer .title {
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    line-height: 20px !important;
+  }
+  .note-item .footer .author-wrapper { font-size: 12px !important; line-height: 18px !important; }
+  .note-item .footer :is(.author-avatar, .avatar-container) { border-radius: 50% !important; }
+}

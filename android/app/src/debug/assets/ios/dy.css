@@ -1,0 +1,23 @@
+/* Keep Douyin's player, progress gestures and existing safe-area offset. */
+@scope (html:not(:has(input[type="password"], :fullscreen))) to ([role="dialog"], [aria-modal="true"]) {
+  #slidelist .xgplayer #video-info-wrap {
+    box-sizing: border-box !important;
+    padding-inline: 14px !important;
+    font-family: -apple-system, "PingFang SC", sans-serif !important;
+    color: white;
+    text-shadow: 0 1px 4px #0008;
+  }
+  #slidelist [data-e2e="feed-video-nickname"] {
+    font-size: 17px !important;
+    font-weight: 600 !important;
+    line-height: 23px !important;
+  }
+  #slidelist :is([data-e2e="video-desc"], [data-e2e="feed-video-desc"]) {
+    font-size: 15px !important;
+    line-height: 21px !important;
+    overflow-wrap: anywhere;
+  }
+  #slidelist .xgplayer .xgplayer-progress :is(.xgplayer-progress-outer, .xgplayer-progress-played) {
+    border-radius: 3px !important;
+  }
+}
